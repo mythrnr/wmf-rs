@@ -49,6 +49,11 @@
       margin: 0 0 10px;
     }
 
+    .result img {
+      display: block;
+      width: 100%;
+    }
+
     .scroll-top {
       background: #333333;
       border: none;
@@ -95,6 +100,23 @@
       });
     }
 
+    // An image is a document of its own. Placed directly in this page, files
+    // could pick up each other's patterns and clip paths, because their ids are
+    // only unique within a file.
+    async function createImage(svg) {
+      const url = URL.createObjectURL(
+        new Blob([svg], { type: "image/svg+xml" }),
+      );
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        return image;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
     async function handleFile(file) {
       const section = document.createElement("section");
       section.className = "result";
@@ -107,7 +129,7 @@
       const start = Date.now();
       try {
         const bytes = await readFile(file);
-        body.innerHTML = convertWmf2Svg(bytes);
+        body.append(await createImage(convertWmf2Svg(bytes)));
       } catch (e) {
         body.innerText = `${e}`;
       }

@@ -67,6 +67,11 @@ where
     B: crate::Read,
     P: crate::converter::Player,
 {
+    /// Each malformed META_ESCAPE record is logged, and the smallest one has 6
+    /// bytes, so without a limit a file could flood the log. Real files have
+    /// been seen with more than 100 of them.
+    const MAX_MALFORMED_ESCAPES: usize = 1000;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
@@ -77,6 +82,7 @@ where
         let buf = &mut buffer;
 
         let (header, _) = MetafileHeader::parse(buf)?;
+        let mut malformed_escapes = 0;
         let mut record_number = 0;
 
         debug!(%record_number, ?header);
@@ -812,6 +818,10 @@ where
                         read_variable(buf, record_size.remaining_bytes())
                             .map_err(ParseError::from)?;
 
+                    if malformed_escapes >= Self::MAX_MALFORMED_ESCAPES {
+                        continue;
+                    }
+
                     // META_ESCAPE contains vendor-specific data that
                     // does not affect rendering. Parse failures are
                     // logged but intentionally not propagated.
@@ -826,6 +836,16 @@ where
                         }
                         Err(err) => {
                             error!(%record_number, ?err, "META_ESCAPE parse error");
+
+                            malformed_escapes += 1;
+                            if malformed_escapes == Self::MAX_MALFORMED_ESCAPES
+                            {
+                                warn!(
+                                    %record_number,
+                                    "too many malformed META_ESCAPE records, \
+                                     ignoring all that follow",
+                                );
+                            }
                         }
                     }
                 }

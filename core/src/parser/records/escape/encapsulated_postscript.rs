@@ -23,13 +23,19 @@ impl crate::parser::META_ESCAPE {
             u32::from(byte_count),
         )?;
 
-        let data_length = size
-            - (u32::try_from(size_of::<crate::parser::PointL>())
-                .expect("should be convert u32")
-                + 4
-                + 4);
-        let data =
-            read_bytes_field(buf, &mut record_size, data_length as usize)?;
+        // `size` includes itself, `version` and `points`.
+        let fields_length = 4 + 4 + size_of::<crate::parser::PointL>();
+        let Some(data_length) = (size as usize).checked_sub(fields_length)
+        else {
+            return Err(crate::parser::ParseError::UnexpectedPattern {
+                cause: format!(
+                    "The size field must be at least {fields_length}, got \
+                     {size}",
+                )
+                .into(),
+            });
+        };
+        let data = read_bytes_field(buf, &mut record_size, data_length)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
