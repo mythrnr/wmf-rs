@@ -6,7 +6,7 @@ mod util;
 
 use crate::{
     converter::{
-        ConvertError, GraphicsObject, GraphicsObjects, PlayError,
+        ConvertError, GraphicsObject, GraphicsObjects, LogLimit, PlayError,
         SelectedGraphicsObject,
         svg::{
             device_context::DeviceContext,
@@ -47,6 +47,7 @@ pub struct SVGPlayer {
     context_stack: Vec<DeviceContext>,
     context_current: DeviceContext,
     document: Document,
+    log_limit: LogLimit,
     object_selected: SelectedGraphicsObject,
     // Not part of the device context: SAVEDC and RESTOREDC leave the object
     // table alone.
@@ -112,9 +113,10 @@ impl SVGPlayer {
         record_number: usize,
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
-        let Some(elem) = operator.run(&mut self.document).map_err(|err| {
-            PlayError::InvalidRecord { cause: err.to_string() }
-        })?
+        let Some(elem) =
+            operator.run(&mut self.document, &mut self.log_limit).map_err(
+                |err| PlayError::InvalidRecord { cause: err.to_string() },
+            )?
         else {
             return Ok(());
         };
@@ -229,7 +231,7 @@ impl SVGPlayer {
 
     /// Look up a Region from the object table by index.
     fn get_region_from_object_table(
-        &self,
+        &mut self,
         region_index: u16,
     ) -> Result<Arc<Region>, PlayError> {
         let object = self.object_table.get(region_index as usize).clone();
@@ -715,7 +717,10 @@ impl crate::converter::Player for SVGPlayer {
         let rx = (f32::from(record.right_rect - record.left_rect) / 2.0).abs();
         let ry = (f32::from(record.bottom_rect - record.top_rect) / 2.0).abs();
         if rx == 0.0 || ry == 0.0 {
-            info!("META_CHORD is skipped because rx or ry is zero.");
+            if self.log_limit.allow() {
+                info!("META_CHORD is skipped because rx or ry is zero.");
+            }
+
             return Ok(self);
         }
         let center_x = f32::midpoint(
@@ -785,10 +790,12 @@ impl crate::converter::Player for SVGPlayer {
         let ry = (f32::from(record.bottom_rect - record.top_rect) / 2.0).abs();
 
         if rx == 0.0 || ry == 0.0 {
-            info!(
-                %rx, %ry,
-                "META_ELLIPSE is skipped because rx or ry is zero.",
-            );
+            if self.log_limit.allow() {
+                info!(
+                    %rx, %ry,
+                    "META_ELLIPSE is skipped because rx or ry is zero.",
+                );
+            }
 
             return Ok(self);
         }
@@ -827,14 +834,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn ext_flood_fill(
-        self,
+        mut self,
         record_number: usize,
         record: META_EXTFLOODFILL,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_EXTFLOODFILL: skipped (pixel-based flood fill cannot be \
-             represented in SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_EXTFLOODFILL: skipped (pixel-based flood fill cannot be \
+                 represented in SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -1097,14 +1107,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn flood_fill(
-        self,
+        mut self,
         record_number: usize,
         record: META_FLOODFILL,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_FLOODFILL: skipped (pixel-based flood fill cannot be \
-             represented in SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_FLOODFILL: skipped (pixel-based flood fill cannot be \
+                 represented in SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -1151,14 +1164,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn invert_region(
-        self,
+        mut self,
         record_number: usize,
         record: META_INVERTREGION,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_INVERTREGION: skipped (pixel-level color inversion cannot \
-             be represented in SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_INVERTREGION: skipped (pixel-level color inversion \
+                 cannot be represented in SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -1225,11 +1241,13 @@ impl crate::converter::Player for SVGPlayer {
         record: META_PATBLT,
     ) -> Result<Self, PlayError> {
         if record.width == 0 || record.height == 0 {
-            info!(
-                %record.width,
-                %record.height,
-                "META_PATBLT is skipped because width or height is zero.",
-            );
+            if self.log_limit.allow() {
+                info!(
+                    %record.width,
+                    %record.height,
+                    "META_PATBLT is skipped because width or height is zero.",
+                );
+            }
 
             return Ok(self);
         }
@@ -1366,7 +1384,10 @@ impl crate::converter::Player for SVGPlayer {
         record: META_POLYGON,
     ) -> Result<Self, PlayError> {
         if record.number_of_points == 0 {
-            info!(%record.number_of_points, "polygon has no points");
+            if self.log_limit.allow() {
+                info!(%record.number_of_points, "polygon has no points");
+            }
+
             return Ok(self);
         }
 
@@ -1522,10 +1543,13 @@ impl crate::converter::Player for SVGPlayer {
         let height = (p2.y - p1.y).abs();
 
         if width == 0 || height == 0 {
-            info!(
-                %width, %height,
-                "META_ROUNDRECT is skipped because width or height is zero.",
-            );
+            if self.log_limit.allow() {
+                info!(
+                    %width, %height,
+                    "META_ROUNDRECT is skipped because width or height is \
+                     zero.",
+                );
+            }
 
             return Ok(self);
         }
@@ -1850,7 +1874,7 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn select_palette(
-        self,
+        mut self,
         record_number: usize,
         record: META_SELECTPALETTE,
     ) -> Result<Self, PlayError> {
@@ -1877,14 +1901,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn animate_palette(
-        self,
+        mut self,
         record_number: usize,
         record: META_ANIMATEPALETTE,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_ANIMATEPALETTE: skipped (palette animation is not \
-             applicable to SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_ANIMATEPALETTE: skipped (palette animation is not \
+                 applicable to SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -2045,14 +2072,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn realize_palette(
-        self,
+        mut self,
         record_number: usize,
         record: META_REALIZEPALETTE,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_REALIZEPALETTE: skipped (system palette mapping is not \
-             applicable to SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_REALIZEPALETTE: skipped (system palette mapping is not \
+                 applicable to SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -2062,14 +2092,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn resize_palette(
-        self,
+        mut self,
         record_number: usize,
         record: META_RESIZEPALETTE,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_RESIZEPALETTE: skipped (palette management is not \
-             applicable to SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_RESIZEPALETTE: skipped (palette management is not \
+                 applicable to SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -2279,14 +2312,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn set_mapper_flags(
-        self,
+        mut self,
         record_number: usize,
         record: META_SETMAPPERFLAGS,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_SETMAPPERFLAGS: skipped (font mapper algorithm control is \
-             not applicable to SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_SETMAPPERFLAGS: skipped (font mapper algorithm control \
+                 is not applicable to SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -2296,14 +2332,17 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn set_pal_entries(
-        self,
+        mut self,
         record_number: usize,
         record: META_SETPALENTRIES,
     ) -> Result<Self, PlayError> {
-        info!(
-            "META_SETPALENTRIES: skipped (palette entry management is not \
-             applicable to SVG)",
-        );
+        if self.log_limit.allow() {
+            info!(
+                "META_SETPALENTRIES: skipped (palette entry management is not \
+                 applicable to SVG)",
+            );
+        }
+
         Ok(self)
     }
 
@@ -2328,11 +2367,14 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn set_relabs(
-        self,
+        mut self,
         record_number: usize,
         record: META_SETRELABS,
     ) -> Result<Self, PlayError> {
-        info!("META_SETRELABS: reserved record and not supported");
+        if self.log_limit.allow() {
+            info!("META_SETRELABS: reserved record and not supported");
+        }
+
         Ok(self)
     }
 

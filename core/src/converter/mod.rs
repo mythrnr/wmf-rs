@@ -1,9 +1,10 @@
 mod bitmap;
 mod graphics_object;
+mod log_limit;
 mod player;
 
-use self::graphics_object::*;
 pub use self::{bitmap::Bitmap, player::*};
+use self::{graphics_object::*, log_limit::LogLimit};
 use crate::{imports::*, parser::*};
 
 #[cfg(feature = "svg")]

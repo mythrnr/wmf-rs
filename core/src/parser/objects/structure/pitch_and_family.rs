@@ -40,7 +40,7 @@ impl PitchAndFamily {
         // Fall back to DEFAULT_PITCH for undefined values.
         let pitch =
             crate::parser::PitchFont::from_repr(pitch).unwrap_or_else(|| {
-                warn!(
+                debug!(
                     pitch = format!("{pitch:#04X}"),
                     "undefined PitchFont value, falling back to DEFAULT_PITCH",
                 );

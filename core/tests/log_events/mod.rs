@@ -7,7 +7,7 @@ struct CountingSubscriber;
 
 impl tracing::Subscriber for CountingSubscriber {
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() <= tracing::Level::WARN
+        *metadata.level() <= tracing::Level::INFO
     }
 
     fn enter(&self, _: &tracing::span::Id) {}
@@ -36,8 +36,8 @@ thread_local! {
     static EVENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `f` and returns its result with the number of warnings and errors that
-/// it logged.
+/// Runs `f` and returns its result with the number of events that it logged
+/// at the info level, which is the default of `wmf-cli`, or above.
 pub fn count<T>(f: impl FnOnce() -> T) -> (T, usize) {
     static INSTALL: std::sync::Once = std::sync::Once::new();
 
@@ -57,12 +57,13 @@ pub fn count<T>(f: impl FnOnce() -> T) -> (T, usize) {
 }
 
 #[test]
-fn count_reports_warnings_and_errors() {
+fn count_ignores_events_below_info() {
     let ((), events) = count(|| {
         tracing::error!("counted");
         tracing::warn!("counted");
-        tracing::info!("not counted");
+        tracing::info!("counted");
+        tracing::debug!("not counted");
     });
 
-    assert_eq!(events, 2);
+    assert_eq!(events, 3);
 }

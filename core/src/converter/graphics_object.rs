@@ -1,4 +1,4 @@
-use crate::{imports::*, parser::*};
+use crate::{converter::LogLimit, imports::*, parser::*};
 
 /// Brushes and regions can hold megabytes of data, so they are shared by
 /// everything that uses them.
@@ -20,6 +20,7 @@ pub struct GraphicsObjects {
     /// Slots whose object was deleted. Keeping them apart makes it possible to
     /// find the lowest free slot without scanning the table.
     freed: BTreeSet<usize>,
+    log_limit: LogLimit,
     /// The slots used so far. The others are not stored, because the header
     /// can ask for 65535 of them without defining a single object.
     slots: Vec<GraphicsObject>,
@@ -34,11 +35,14 @@ impl GraphicsObjects {
 impl GraphicsObjects {
     pub fn delete(&mut self, i: usize) {
         if i >= self.capacity {
-            warn!(
-                index = i,
-                capacity = self.capacity,
-                "object table index out of bounds on delete",
-            );
+            if self.log_limit.allow() {
+                warn!(
+                    index = i,
+                    capacity = self.capacity,
+                    "object table index out of bounds on delete",
+                );
+            }
+
             return;
         }
 
@@ -50,8 +54,8 @@ impl GraphicsObjects {
         }
     }
 
-    pub fn get(&self, i: usize) -> &GraphicsObject {
-        if i >= self.capacity {
+    pub fn get(&mut self, i: usize) -> &GraphicsObject {
+        if i >= self.capacity && self.log_limit.allow() {
             warn!(
                 index = i,
                 capacity = self.capacity,
@@ -67,7 +71,7 @@ impl GraphicsObjects {
             self.slots[i] = g;
         } else if self.slots.len() < self.capacity {
             self.slots.push(g);
-        } else {
+        } else if self.log_limit.allow() {
             warn!(
                 capacity = self.capacity,
                 "object table is full, ignoring push",
