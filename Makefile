@@ -5,7 +5,8 @@ endif
 docker_compose := docker compose -f docker/compose.yaml --progress plain
 
 .PHONY: ci-suite
-ci-suite: spell-check fix fmt lint doc-check udeps wasm wasm-minimal test
+ci-suite: spell-check fix fmt lint doc-check udeps wasm wasm-minimal test \
+	test-scripts
 
 .PHONY: check
 check:
@@ -14,6 +15,14 @@ check:
 .PHONY: clean
 clean:
 	git clean -fdX
+
+# Usage: make compare samples="<dir>..." [base=<ref>] [head=<ref>]
+.PHONY: compare
+compare:
+	node scripts/compare/main.mts \
+		$(if $(base),--base "$(base)") \
+		$(if $(head),--head "$(head)") \
+		$(samples)
 
 .PHONY: doc
 doc:
@@ -94,6 +103,12 @@ spell-check:
 test:
 	cargo test --workspace --all-targets
 	cargo test --workspace --exclude wmf-wasm --doc
+
+.PHONY: test-scripts
+test-scripts:
+	pnpm install --frozen-lockfile
+	pnpm exec tsc --project scripts/compare
+	node --test "scripts/compare/*.test.mts"
 
 .PHONY: udeps
 udeps:
