@@ -1,5 +1,5 @@
 use crate::converter::{
-    svg::{definitions::Definitions, node::Node, util::url_string},
+    svg::{document::Document, node::Node, util::url_string},
     *,
 };
 
@@ -67,7 +67,7 @@ impl TernaryRasterOperator {
 
     pub fn run(
         self,
-        definitions: &mut Definitions,
+        document: &mut Document,
     ) -> Result<Option<Node>, TernaryRasterOperationError> {
         if self.operation.use_selected_brush() && self.brush.is_none() {
             return Err(TernaryRasterOperationError::NoBrush {
@@ -91,9 +91,9 @@ impl TernaryRasterOperator {
             TernaryRasterOperation::BLACKNESS => self.black_rect(),
             TernaryRasterOperation::WHITENESS => self.white_rect(),
             TernaryRasterOperation::SRCCOPY => self.source_image(),
-            TernaryRasterOperation::PATCOPY => self.pattern_rect(definitions),
+            TernaryRasterOperation::PATCOPY => self.pattern_rect(document),
             TernaryRasterOperation::NOTSRCCOPY => {
-                self.source_image_inverted(definitions)
+                self.source_image_inverted(document)
             }
             TernaryRasterOperation::SRCPAINT => {
                 self.source_image_blended("screen")
@@ -120,7 +120,7 @@ impl TernaryRasterOperator {
                     "NOTSRCERASE ~(S | D): approximated as inverted source \
                      (destination not available)",
                 );
-                self.source_image_inverted(definitions)
+                self.source_image_inverted(document)
             }
             TernaryRasterOperation::DSTINVERT => {
                 // ~D: white rect + difference blend to
@@ -129,28 +129,28 @@ impl TernaryRasterOperator {
             }
             TernaryRasterOperation::PATINVERT => {
                 // P ^ D: pattern + difference blend
-                self.pattern_rect(definitions)
+                self.pattern_rect(document)
                     .set("style", "mix-blend-mode: difference;")
             }
             TernaryRasterOperation::MERGECOPY => {
                 // P & S: overlay pattern on source with
                 // multiply blend (P * S approximates P & S)
-                self.source_with_pattern(definitions, "multiply")
+                self.source_with_pattern(document, "multiply")
             }
             TernaryRasterOperation::MERGEPAINT => {
                 // ~S | D: inverted source + screen blend
-                let img = self.source_image_inverted(definitions);
+                let img = self.source_image_inverted(document);
                 img.set("style", "mix-blend-mode: screen;")
             }
             TernaryRasterOperation::PATPAINT => {
                 // P | ~S | D: combine inverted source and
                 // pattern, both screened onto destination
-                self.inverted_source_with_pattern(definitions, "screen")
+                self.inverted_source_with_pattern(document, "screen")
             }
             TernaryRasterOperation::PN => {
                 // ~P: inverted pattern
-                let filter_id = Self::create_invert_filter(definitions);
-                self.pattern_rect(definitions)
+                let filter_id = Self::create_invert_filter(document);
+                self.pattern_rect(document)
                     .set("filter", url_string(format!("#{filter_id}").as_str()))
             }
             operation => {
@@ -198,8 +198,8 @@ impl TernaryRasterOperator {
     }
 
     /// Render the source bitmap with color inversion
-    fn source_image_inverted(self, definitions: &mut Definitions) -> Node {
-        let filter_id = Self::create_invert_filter(definitions);
+    fn source_image_inverted(self, document: &mut Document) -> Node {
+        let filter_id = Self::create_invert_filter(document);
         let bitmap = self.source.unwrap().into_bitmap();
 
         Node::new("image")
@@ -229,10 +229,10 @@ impl TernaryRasterOperator {
     /// (P & S) where both source and pattern interact.
     fn source_with_pattern(
         self,
-        definitions: &mut Definitions,
+        document: &mut Document,
         blend_mode: &str,
     ) -> Node {
-        let pattern = self.pattern_rect(definitions);
+        let pattern = self.pattern_rect(document);
         let bitmap = self.source.unwrap().into_bitmap();
         let source = Node::new("image")
             .set("x", self.x)
@@ -256,12 +256,12 @@ impl TernaryRasterOperator {
     /// PATPAINT (P | ~S | D).
     fn inverted_source_with_pattern(
         self,
-        definitions: &mut Definitions,
+        document: &mut Document,
         blend_mode: &str,
     ) -> Node {
-        let filter_id = Self::create_invert_filter(definitions);
+        let filter_id = Self::create_invert_filter(document);
         let pattern = self
-            .pattern_rect(definitions)
+            .pattern_rect(document)
             .set("style", format!("mix-blend-mode: {blend_mode};"));
         let bitmap = self.source.unwrap().into_bitmap();
         let source = Node::new("image")
@@ -277,8 +277,8 @@ impl TernaryRasterOperator {
     }
 
     /// Generate a rectangle filled with the pattern brush
-    fn pattern_rect(&self, definitions: &mut Definitions) -> Node {
-        let fill = definitions.fill(self.brush.as_ref().unwrap());
+    fn pattern_rect(&self, document: &mut Document) -> Node {
+        let fill = document.fill(self.brush.as_ref().unwrap());
 
         Node::new("rect")
             .set("x", self.x)
@@ -289,8 +289,8 @@ impl TernaryRasterOperator {
     }
 
     /// Add a color-inversion SVG filter to definitions and return its ID
-    fn create_invert_filter(definitions: &mut Definitions) -> String {
-        let id = format!("rop_inv{}", definitions.len());
+    fn create_invert_filter(document: &mut Document) -> String {
+        let id = document.next_id("rop_inv");
         let filter = Node::new("filter").set("id", id.as_str()).add(
             Node::new("feComponentTransfer")
                 .add(
@@ -310,7 +310,7 @@ impl TernaryRasterOperator {
                 ),
         );
 
-        definitions.push(filter);
+        document.define(&filter);
         id
     }
 }

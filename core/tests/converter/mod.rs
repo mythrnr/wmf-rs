@@ -1,6 +1,7 @@
 mod bitmap;
 mod brush;
 mod object_table;
+mod output_size;
 
 use wmf_core::converter::{ConvertError, PlayError, Player};
 

@@ -138,22 +138,6 @@ impl BitmapInfoHeader {
         size as usize
     }
 
-    /// Whether the pixel data is stored in a compressed format, which means
-    /// that its length does not follow from the dimensions.
-    pub(crate) fn is_compressed(&self) -> bool {
-        match self {
-            Self::Core(_) => false,
-            Self::Info(BitmapInfoHeaderInfo { compression, .. })
-            | Self::V4(BitmapInfoHeaderV4 { compression, .. })
-            | Self::V5(BitmapInfoHeaderV5 { compression, .. }) => !matches!(
-                compression,
-                crate::parser::Compression::BI_RGB
-                    | crate::parser::Compression::BI_BITFIELDS
-                    | crate::parser::Compression::BI_CMYK
-            ),
-        }
-    }
-
     /// Returns the number of entries in the color table.
     ///
     /// For indexed colors, a ColorUsed value of zero or above the maximum for

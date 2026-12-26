@@ -1,0 +1,198 @@
+use super::{
+    RED, create_brush, create_region, delete, record, record_from_bytes,
+    select, wmf,
+};
+
+const META_EXTTEXTOUT: u16 = 0x0A32;
+const META_FILLREGION: u16 = 0x0228;
+const META_PAINTREGION: u16 = 0x012B;
+const META_SETDIBTODEV: u16 = 0x0D33;
+const META_SETWINDOWORG: u16 = 0x020B;
+
+/// Text of `length` characters that are positioned one by one.
+fn spaced_text(length: u16) -> Vec<u8> {
+    let count = usize::from(length);
+    let mut params = Vec::new();
+    params.extend([0; 4]); // Y, X
+    params.extend(length.to_le_bytes());
+    params.extend([0; 2]); // fwOpts
+    params.extend(vec![b'a'; count.next_multiple_of(2)]);
+    params.extend(1_u16.to_le_bytes().repeat(count));
+
+    record_from_bytes(META_EXTTEXTOUT, &params)
+}
+
+fn convert(
+    number_of_objects: u16,
+    records: &[Vec<u8>],
+) -> (String, crate::allocation::HeapUse) {
+    let data = wmf(number_of_objects, records);
+    let (result, heap) = crate::allocation::measure(|| {
+        wmf_core::converter::convert_to_svg(data.as_slice())
+    });
+    let svg = result.expect("conversion failed");
+
+    (String::from_utf8(svg).expect("SVG is not UTF-8"), heap)
+}
+
+/// However often a region is painted, its outline is written once.
+#[test]
+fn region_outline_is_defined_once() {
+    struct TestCase {
+        desc: &'static str,
+        record: Vec<u8>,
+    }
+
+    const REPETITIONS: usize = 20;
+    const MAX_BYTES_PER_REPETITION: usize = 8192;
+
+    let setup = [create_brush(RED), create_region(5000), select(0)];
+    let cases = [
+        TestCase {
+            desc: "PAINTREGION",
+            record: record(META_PAINTREGION, &[1]),
+        },
+        TestCase {
+            desc: "FILLREGION",
+            record: record(META_FILLREGION, &[1, 0]),
+        },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let convert = |repetitions: usize| {
+            let mut records = setup.to_vec();
+            records.extend(vec![case.record.clone(); repetitions]);
+            convert(2, &records)
+        };
+        let (_, heap_of_one) = convert(1);
+        let (svg, heap) = convert(REPETITIONS);
+
+        assert_eq!(
+            svg.matches("<path").count(),
+            1,
+            "case {i}: {}: number of outlines",
+            case.desc,
+        );
+        assert_eq!(
+            svg.matches("fill=\"#FF0000\"").count(),
+            REPETITIONS,
+            "case {i}: {}: number of painted regions",
+            case.desc,
+        );
+
+        let per_repetition =
+            (heap.total - heap_of_one.total) / (REPETITIONS - 1);
+
+        assert!(
+            per_repetition <= MAX_BYTES_PER_REPETITION,
+            "case {i}: {}: allocated {per_repetition} bytes per repetition",
+            case.desc,
+        );
+    }
+}
+
+/// An outline holds converted coordinates, so it is only valid for the same
+/// region and the same mapping.
+#[test]
+fn region_outline_is_not_reused_for_other_coordinates() {
+    struct TestCase {
+        desc: &'static str,
+        records: Vec<Vec<u8>>,
+        expected_outlines: usize,
+    }
+
+    let paint = || record(META_PAINTREGION, &[0]);
+    let move_origin = |x: i16| record(META_SETWINDOWORG, &[0, x]);
+
+    let cases = [
+        TestCase {
+            desc: "Same mapping",
+            records: vec![create_region(1), paint(), move_origin(0), paint()],
+            expected_outlines: 1,
+        },
+        TestCase {
+            desc: "Different origin",
+            records: vec![create_region(1), paint(), move_origin(-7), paint()],
+            expected_outlines: 2,
+        },
+        TestCase {
+            desc: "Another region in the same slot",
+            records: (1..=10)
+                .flat_map(|lines| [create_region(lines), paint(), delete(0)])
+                .collect(),
+            expected_outlines: 10,
+        },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let (svg, _) = convert(1, &case.records);
+        let outlines: std::collections::BTreeSet<_> = svg
+            .split("<path")
+            .skip(1)
+            .map(|path| {
+                let (_, rest) = path.split_once(" d=\"").expect("no outline");
+                rest.split('"').next().unwrap()
+            })
+            .collect();
+
+        assert_eq!(
+            outlines.len(),
+            case.expected_outlines,
+            "case {i}: {}",
+            case.desc,
+        );
+    }
+}
+
+/// While converting, no more is held than a small multiple of what the file
+/// contains and what is written for it.
+#[test]
+fn memory_use_follows_the_size_of_input_and_output() {
+    struct TestCase {
+        desc: &'static str,
+        records: Vec<Vec<u8>>,
+    }
+
+    let bitmap = {
+        let mut params = Vec::new();
+        params.extend([0; 18]); // ColorUsage to xDest
+        params.extend(40_u32.to_le_bytes());
+        params.extend(4096_i32.to_le_bytes()); // Width
+        params.extend(4096_i32.to_le_bytes()); // Height
+        params.extend(1_u16.to_le_bytes()); // Planes
+        params.extend(1_u16.to_le_bytes()); // BitCount
+        params.extend([0; 24]); // Compression to ColorImportant
+        params.extend([0; 8]); // Colors
+        params.resize(params.len() + 4096 / 8 * 4096, 0);
+
+        record_from_bytes(META_SETDIBTODEV, &params)
+    };
+
+    let cases = [
+        TestCase {
+            desc: "Characters that are positioned one by one",
+            records: vec![spaced_text(1000); 200],
+        },
+        TestCase { desc: "Bitmap with 1 bit per pixel", records: vec![bitmap] },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let (svg, heap) = convert(0, &case.records);
+        let input: usize = case.records.iter().map(Vec::len).sum();
+        let limit = 4 * (input + svg.len());
+
+        assert!(
+            heap.peak <= limit,
+            "case {i}: {}: held {} bytes to turn {input} into {}",
+            case.desc,
+            heap.peak,
+            svg.len(),
+        );
+        assert!(
+            svg.len() <= 32 * input,
+            "case {i}: {}: turned {input} bytes into {}",
+            case.desc,
+            svg.len(),
+        );
+    }
+}

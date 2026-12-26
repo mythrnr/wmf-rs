@@ -1,5 +1,5 @@
-mod definitions;
 mod device_context;
+mod document;
 mod node;
 mod ternary_raster_operator;
 mod util;
@@ -9,8 +9,8 @@ use crate::{
         ConvertError, GraphicsObject, GraphicsObjects, PlayError,
         SelectedGraphicsObject,
         svg::{
-            definitions::Definitions,
             device_context::DeviceContext,
+            document::Document,
             node::{Data, Node},
             ternary_raster_operator::TernaryRasterOperator,
             util::{Stroke, as_point_string, css_color_from_color_ref},
@@ -46,8 +46,7 @@ where
 pub struct SVGPlayer {
     context_stack: Vec<DeviceContext>,
     context_current: DeviceContext,
-    definitions: Definitions,
-    elements: Vec<Node>,
+    document: Document,
     object_selected: SelectedGraphicsObject,
     // Not part of the device context: SAVEDC and RESTOREDC leave the object
     // table alone.
@@ -69,7 +68,11 @@ impl SVGPlayer {
     }
 
     #[inline]
-    fn push_element(&mut self, record_number: usize, mut element: Node) {
+    fn push_element(
+        &mut self,
+        record_number: usize,
+        mut element: Node,
+    ) -> Result<(), PlayError> {
         if record_number > 0 {
             // Append a suffix to second and later elements from the same
             // record to satisfy the SVG `id` uniqueness constraint.
@@ -89,7 +92,7 @@ impl SVGPlayer {
             element = element.set("clip-path", format!("url(#{clip_id})"));
         }
 
-        self.elements.push(element);
+        self.document.push(&element)
     }
 
     fn selected_brush(&self) -> &Arc<Brush> {
@@ -101,7 +104,7 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        self.definitions.fill(&self.object_selected.brush)
+        self.document.fill(&self.object_selected.brush)
     }
 
     fn run_raster_operator(
@@ -109,16 +112,25 @@ impl SVGPlayer {
         record_number: usize,
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
-        let Some(elem) =
-            operator.run(&mut self.definitions).map_err(|err| {
-                PlayError::InvalidRecord { cause: err.to_string() }
-            })?
+        let Some(elem) = operator.run(&mut self.document).map_err(|err| {
+            PlayError::InvalidRecord { cause: err.to_string() }
+        })?
         else {
             return Ok(());
         };
 
-        self.push_element(record_number, elem);
-        Ok(())
+        self.push_element(record_number, elem)
+    }
+
+    /// Clips everything that is drawn from now on with `clip`.
+    fn set_clip_path(
+        &mut self,
+        id: String,
+        clip: Node,
+    ) -> Result<(), PlayError> {
+        self.document.define(&clip.set("id", &id));
+        self.current_clip_id = Some(id);
+        self.document.check_size()
     }
 
     fn convert_point(&mut self, x: i16, y: i16) -> PointS {
@@ -139,8 +151,23 @@ impl SVGPlayer {
         point
     }
 
+    /// Returns a reference to the outline of `region`, which is defined
+    /// unless that has been done for the current mapping before.
+    fn region_outline(
+        &mut self,
+        region: &Arc<Region>,
+    ) -> Result<String, PlayError> {
+        let mapping = self.context_current.window.mapping();
+        if let Some(reference) = self.document.outline(region, &mapping) {
+            return Ok(reference);
+        }
+
+        let outline = self.region_to_path(region)?;
+        Ok(self.document.define_outline(region, mapping, outline))
+    }
+
     /// Build an SVG path from a Region's scanlines.
-    fn region_to_path(&mut self, region: &Region) -> Data {
+    fn region_to_path(&mut self, region: &Region) -> Result<Data, PlayError> {
         let mut data = Data::new();
 
         for scan in &region.a_scans {
@@ -162,6 +189,9 @@ impl SVGPlayer {
                     .line_to(format!("{} {}", tl.x, br.y))
                     .close();
             }
+
+            // A single region can already exceed the limit.
+            self.document.check_size_with(data.len())?;
         }
 
         // Fallback to bounding rectangle if no scanlines
@@ -178,7 +208,7 @@ impl SVGPlayer {
                 .close();
         }
 
-        data
+        Ok(data)
     }
 
     /// Resolve a brush from the object table by index.
@@ -194,7 +224,7 @@ impl SVGPlayer {
             });
         };
 
-        Ok(self.definitions.fill(brush))
+        Ok(self.document.fill(brush))
     }
 
     /// Look up a Region from the object table by index.
@@ -222,28 +252,9 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn generate(self) -> Result<Vec<u8>, PlayError> {
-        let Self { context_current, definitions, elements, .. } = self;
-        let definitions = definitions.into_nodes();
+        let view_box = self.context_current.window.as_view_box();
 
-        let (x, y, width, height) = context_current.window.as_view_box();
-        let mut document = Node::new("svg")
-            .set("xmlns", "http://www.w3.org/2000/svg")
-            .set("viewBox", format!("{x} {y} {width} {height}"));
-
-        if !definitions.is_empty() {
-            let mut defs = Node::new("defs");
-            for v in definitions {
-                defs = defs.add(v);
-            }
-
-            document = document.add(defs);
-        }
-
-        for v in elements {
-            document = document.add(v);
-        }
-
-        Ok(document.to_string().into_bytes())
+        Ok(self.document.render(view_box))
     }
 
     // .
@@ -472,7 +483,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("height", record.height)
             .set("href", bitmap.as_data_url());
 
-        self.push_element(record_number, image);
+        self.push_element(record_number, image)?;
 
         Ok(self)
     }
@@ -685,7 +696,7 @@ impl crate::converter::Player for SVGPlayer {
         let path = stroke.set_props(path);
 
         self.context_current.drawing_position(end);
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -752,7 +763,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("d", data);
         let path = stroke.set_props(path);
 
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -805,7 +816,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("ry", ry);
         let ellipse = stroke.set_props(ellipse);
 
-        self.push_element(record_number, ellipse);
+        self.push_element(record_number, ellipse)?;
 
         Ok(self)
     }
@@ -1049,9 +1060,9 @@ impl crate::converter::Player for SVGPlayer {
             // Wrap background rect and text in a group so
             // that only the group receives the element id
             let group = Node::new("g").add(bg_rect).add(text);
-            self.push_element(record_number, group);
+            self.push_element(record_number, group)?;
         } else {
-            self.push_element(record_number, text);
+            self.push_element(record_number, text)?;
         }
 
         Ok(self)
@@ -1069,13 +1080,13 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let region = self.get_region_from_object_table(record.region)?;
         let fill = self.resolve_fill_from_object_table(record.brush)?;
-        let data = self.region_to_path(&region);
-        let path = Node::new("path")
-            .set("d", data)
+        let outline = self.region_outline(&region)?;
+        let path = Node::new("use")
+            .set("href", outline)
             .set("fill", fill)
             .set("stroke", "none");
 
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1129,7 +1140,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("stroke", fill)
             .set("stroke-width", record.width.abs().max(record.height.abs()));
 
-        self.push_element(record_number, rect);
+        self.push_element(record_number, rect)?;
 
         Ok(self)
     }
@@ -1175,7 +1186,7 @@ impl crate::converter::Player for SVGPlayer {
         let path = stroke.set_props(path);
 
         self.context_current.drawing_position(point);
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1192,13 +1203,13 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let region = self.get_region_from_object_table(record.region)?;
         let fill = self.resolve_fill();
-        let data = self.region_to_path(&region);
-        let path = Node::new("path")
-            .set("d", data)
+        let outline = self.region_outline(&region)?;
+        let path = Node::new("use")
+            .set("href", outline)
             .set("fill", fill)
             .set("stroke", "none");
 
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1240,7 +1251,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("height", (p2.y - p1.y).abs())
             .set("width", (p2.x - p1.x).abs());
 
-        self.push_element(record_number, rect);
+        self.push_element(record_number, rect)?;
 
         Ok(self)
     }
@@ -1295,8 +1306,8 @@ impl crate::converter::Player for SVGPlayer {
         let path = stroke.set_props(path);
 
         self.context_current.drawing_position(p2);
-        self.push_element(record_number, ellipse);
-        self.push_element(record_number, path);
+        self.push_element(record_number, ellipse)?;
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1339,7 +1350,7 @@ impl crate::converter::Player for SVGPlayer {
         let path = stroke.set_props(path);
 
         self.context_current.drawing_position(coordinate);
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1382,7 +1393,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("points", points.join(" "));
         let polygon = stroke.set_props(polygon);
 
-        self.push_element(record_number, polygon);
+        self.push_element(record_number, polygon)?;
 
         Ok(self)
     }
@@ -1456,7 +1467,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("d", data);
         let path = stroke.set_props(path);
 
-        self.push_element(record_number, path);
+        self.push_element(record_number, path)?;
 
         Ok(self)
     }
@@ -1486,7 +1497,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("width", (p2.x - p1.x).abs());
         let rect = stroke.set_props(rect);
 
-        self.push_element(record_number, rect);
+        self.push_element(record_number, rect)?;
 
         Ok(self)
     }
@@ -1530,7 +1541,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("ry", record.height);
         let rect = stroke.set_props(rect);
 
-        self.push_element(record_number, rect);
+        self.push_element(record_number, rect)?;
 
         Ok(self)
     }
@@ -1556,7 +1567,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("fill", color.as_str())
             .set("stroke", "none");
 
-        self.push_element(record_number, rect);
+        self.push_element(record_number, rect)?;
 
         Ok(self)
     }
@@ -1634,9 +1645,9 @@ impl crate::converter::Player for SVGPlayer {
             // Wrap background rect and text in a group so
             // that only the group receives the element id
             let group = Node::new("g").add(bg_rect).add(text);
-            self.push_element(record_number, group);
+            self.push_element(record_number, group)?;
         } else {
-            self.push_element(record_number, text);
+            self.push_element(record_number, text)?;
         }
 
         Ok(self)
@@ -1785,15 +1796,13 @@ impl crate::converter::Player for SVGPlayer {
         if let GraphicsObject::Region(region) = object {
             let rect = &region.bounding_rectangle;
             let id = format!("clip{record_number}");
-            let mut clip = Node::new("clipPath").set("id", &id);
+            let clip = Node::new("clipPath");
             let rect_node = Node::new("rect")
                 .set("x", rect.left)
                 .set("y", rect.top)
                 .set("width", rect.right - rect.left)
                 .set("height", rect.bottom - rect.top);
-            clip = clip.add(rect_node);
-            self.definitions.push(clip);
-            self.current_clip_id = Some(id);
+            self.set_clip_path(id, clip.add(rect_node))?;
         } else {
             self.current_clip_id = None;
         }
@@ -1911,10 +1920,7 @@ impl crate::converter::Player for SVGPlayer {
         );
         let path =
             Node::new("path").set("d", path_data).set("clip-rule", "evenodd");
-        let clip = Node::new("clipPath").set("id", &id).add(path);
-
-        self.definitions.push(clip);
-        self.current_clip_id = Some(id);
+        self.set_clip_path(id, Node::new("clipPath").add(path))?;
 
         Ok(self)
     }
@@ -1995,10 +2001,7 @@ impl crate::converter::Player for SVGPlayer {
                 .set("y", y)
                 .set("width", width)
                 .set("height", height);
-            let clip = Node::new("clipPath").set("id", &id).add(rect);
-
-            self.definitions.push(clip);
-            self.current_clip_id = Some(id);
+            self.set_clip_path(id, Node::new("clipPath").add(rect))?;
         }
 
         Ok(self)
