@@ -67,6 +67,9 @@ impl DeviceIndependentBitmap {
 #[derive(Clone, Debug)]
 pub enum Colors {
     PaletteIndices(Vec<u16>),
+    /// The color table, or the masks for red, green and blue if a
+    /// [`BitmapInfoHeaderInfo`](crate::parser::BitmapInfoHeaderInfo) specifies
+    /// `BI_BITFIELDS`. The fields of a mask are its bytes in file order.
     RGBQuad(Vec<crate::parser::RGBQuad>),
     RGBTriple(Vec<crate::parser::RGBTriple>),
     Null,
@@ -78,6 +81,10 @@ impl Colors {
         color_usage: crate::parser::ColorUsage,
         dib_header_info: &crate::parser::BitmapInfoHeader,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
+        if dib_header_info.is_followed_by_color_masks() {
+            return Self::parse_color_masks(buf, color_usage, dib_header_info);
+        }
+
         if matches!(color_usage, crate::parser::ColorUsage::DIB_PAL_INDICES)
             || matches!(
                 dib_header_info.bit_count(),
@@ -99,6 +106,36 @@ impl Colors {
         }
 
         Self::parse_with_info_header(buf, color_usage, dib_header_info)
+    }
+
+    /// Reads the masks for red, green and blue, and discards the color table
+    /// behind them, which only optimizes the colors of palette-based devices.
+    fn parse_color_masks<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        use crate::parser::records::read_field;
+
+        let mut consumed_bytes: usize = 0;
+        let mut masks = Vec::with_capacity(3);
+
+        for _ in 0..3 {
+            let mask: u32 = read_field(buf, &mut consumed_bytes)?;
+            // `RGBQuad::parse` would reject a mask that uses the highest byte.
+            let [red, green, blue, reserved] = mask.to_le_bytes();
+            masks.push(crate::parser::RGBQuad { red, green, blue, reserved });
+        }
+
+        if !matches!(color_usage, crate::parser::ColorUsage::DIB_PAL_INDICES) {
+            consumed_bytes += Self::skip_color_usage(
+                buf,
+                color_usage,
+                dib_header_info.color_used() as usize,
+            )?;
+        }
+
+        Ok((Colors::RGBQuad(masks), consumed_bytes))
     }
 
     fn parse_with_core_header<R: crate::Read>(
@@ -226,7 +263,7 @@ impl Colors {
     /// Reads `colors_length` color-table entries and discards the parsed
     /// values, returning only the byte count. Used when the header asks
     /// the parser to walk past a color table that the caller has no use
-    /// for (`BI_BITCOUNT_5` and `BI_RGB` paths).
+    /// for (`BI_BITCOUNT_5`, `BI_RGB` and color mask paths).
     fn skip_color_usage<R: crate::Read>(
         buf: &mut R,
         color_usage: crate::parser::ColorUsage,

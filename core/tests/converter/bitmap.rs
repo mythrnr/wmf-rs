@@ -3,12 +3,22 @@ const BI_RGB: u32 = 0;
 const BI_RLE8: u32 = 1;
 const BI_RLE4: u32 = 2;
 const DIB_PAL_COLORS: u16 = 1;
+const DIB_PAL_INDICES: u16 = 2;
 const DIB_RGB_COLORS: u16 = 0;
+const META_DIBBITBLT: u16 = 0x0940;
+const META_DIBSTRETCHBLT: u16 = 0x0B41;
 const META_SETDIBTODEV: u16 = 0x0D33;
+const SRCCOPY: u32 = 0x00CC_0020;
 
 const BLACK: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
 const BLUE: [u8; 4] = [0xFF, 0x00, 0x00, 0x00];
 const RED: [u8; 4] = [0x00, 0x00, 0xFF, 0x00];
+
+/// The color masks for 5 bits of red, 6 bits of green and 5 bits of blue.
+const MASKS_565: [[u8; 4]; 3] =
+    [[0x00, 0xF8, 0x00, 0x00], [0xE0, 0x07, 0x00, 0x00], [
+        0x1F, 0x00, 0x00, 0x00,
+    ]];
 
 /// A DIB as it is stored in a file, with a 40-byte BitmapInfoHeader.
 #[derive(Clone)]
@@ -112,16 +122,6 @@ fn dib_is_embedded_as_bmp() {
         ..base.clone()
     };
 
-    let bit_fields = Dib {
-        bit_count: 16,
-        compression: BI_BITFIELDS,
-        color_used: 3,
-        colors: vec![[0x00, 0xF8, 0x00, 0x00], [0xE0, 0x07, 0x00, 0x00], [
-            0x1F, 0x00, 0x00, 0x00,
-        ]],
-        ..base.clone()
-    };
-
     let cases = [
         TestCase {
             desc: "Indexed colors are kept, with their color table",
@@ -137,11 +137,6 @@ fn dib_is_embedded_as_bmp() {
             desc: "ColorUsed above the maximum is corrected",
             dib: Dib { bit_count: 1, color_used: 3, ..base.clone() },
             expected: Dib { bit_count: 1, color_used: 2, ..base.clone() },
-        },
-        TestCase {
-            desc: "Color masks are kept in place of the color table",
-            dib: bit_fields.clone(),
-            expected: bit_fields,
         },
         TestCase {
             desc: "RLE8 is kept as it is, with its color table",
@@ -185,6 +180,167 @@ fn dib_is_embedded_as_bmp() {
     }
 }
 
+/// The masks follow a 40-byte header whatever ColorUsed says, because it only
+/// counts the entries of the color table behind them.
+#[test]
+fn dib_with_color_masks_is_embedded_with_them() {
+    struct TestCase {
+        desc: &'static str,
+        color_usage: u16,
+        dib: Dib,
+        /// The color table that follows the masks.
+        table: Vec<u8>,
+    }
+
+    let bits_16 = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 16,
+        compression: BI_BITFIELDS,
+        image_size: 0,
+        color_used: 0,
+        colors: MASKS_565.to_vec(),
+        data: vec![0x00, 0xF8, 0x1F, 0x00],
+    };
+    let bits_32 = Dib {
+        width: 1,
+        bit_count: 32,
+        colors: vec![[0x00, 0x00, 0xFF, 0x00], [0x00, 0xFF, 0x00, 0x00], [
+            0xFF, 0x00, 0x00, 0x00,
+        ]],
+        data: vec![0x01, 0x02, 0x03, 0x00],
+        ..bits_16.clone()
+    };
+
+    let cases = [
+        TestCase {
+            desc: "16 bits per pixel",
+            color_usage: DIB_RGB_COLORS,
+            dib: bits_16.clone(),
+            table: vec![],
+        },
+        TestCase {
+            desc: "32 bits per pixel",
+            color_usage: DIB_RGB_COLORS,
+            dib: bits_32.clone(),
+            table: vec![],
+        },
+        TestCase {
+            desc: "Masks that use the highest byte",
+            color_usage: DIB_RGB_COLORS,
+            dib: Dib {
+                colors: vec![
+                    [0x00, 0x00, 0x00, 0xFF],
+                    [0x00, 0x00, 0xFF, 0x00],
+                    [0x00, 0xFF, 0x00, 0x00],
+                ],
+                ..bits_32
+            },
+            table: vec![],
+        },
+        TestCase {
+            desc: "Color table with fewer entries than there are masks",
+            color_usage: DIB_RGB_COLORS,
+            dib: Dib { color_used: 1, ..bits_16.clone() },
+            table: BLUE.to_vec(),
+        },
+        TestCase {
+            desc: "Color table with as many entries as there are masks",
+            color_usage: DIB_RGB_COLORS,
+            dib: Dib { color_used: 3, ..bits_16.clone() },
+            table: [BLUE, RED, BLACK].concat(),
+        },
+        TestCase {
+            desc: "Color table with palette indexes",
+            color_usage: DIB_PAL_COLORS,
+            dib: Dib { color_used: 2, ..bits_16.clone() },
+            table: vec![1, 0, 2, 0],
+        },
+        TestCase {
+            desc: "Pixels that are palette indexes",
+            color_usage: DIB_PAL_INDICES,
+            dib: bits_16,
+            table: vec![],
+        },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let dib = [
+            case.dib.header(),
+            case.dib.colors.concat(),
+            case.table.clone(),
+            case.dib.data.clone(),
+        ]
+        .concat();
+        let wmf = wmf_with_dib(case.color_usage, &dib);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| {
+                panic!("case {i}: {}: conversion failed: {err}", case.desc)
+            });
+
+        assert_eq!(
+            embedded_bmp(&svg),
+            case.dib.to_bmp(),
+            "case {i}: {}",
+            case.desc,
+        );
+    }
+}
+
+/// These records have no field for the color usage.
+#[test]
+fn dib_with_color_masks_is_embedded_by_records_without_color_usage() {
+    struct TestCase {
+        desc: &'static str,
+        record_type: u16,
+        /// The fields between the raster operation and the DIB.
+        fields: &'static [u16],
+    }
+
+    let cases = [
+        TestCase {
+            desc: "META_DIBBITBLT",
+            record_type: META_DIBBITBLT,
+            // YSrc, XSrc, Height, Width, YDest, XDest
+            fields: &[0, 0, 1, 2, 0, 0],
+        },
+        TestCase {
+            desc: "META_DIBSTRETCHBLT",
+            record_type: META_DIBSTRETCHBLT,
+            // SrcHeight, SrcWidth, YSrc, XSrc,
+            // DestHeight, DestWidth, YDest, XDest
+            fields: &[1, 2, 0, 0, 1, 2, 0, 0],
+        },
+    ];
+    let dib = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 16,
+        compression: BI_BITFIELDS,
+        image_size: 0,
+        color_used: 0,
+        colors: MASKS_565.to_vec(),
+        data: vec![0x00, 0xF8, 0x1F, 0x00],
+    };
+
+    for (i, case) in cases.iter().enumerate() {
+        let mut params = SRCCOPY.to_le_bytes().to_vec();
+        for value in case.fields {
+            params.extend(value.to_le_bytes());
+        }
+        params.extend(dib.to_bytes());
+
+        let record = super::record_from_bytes(case.record_type, &params);
+        let wmf = super::wmf(0, &[record]);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| {
+                panic!("case {i}: {}: conversion failed: {err}", case.desc)
+            });
+
+        assert_eq!(embedded_bmp(&svg), dib.to_bmp(), "case {i}: {}", case.desc,);
+    }
+}
+
 /// The color table of a BitmapCoreHeader has 3 bytes per entry.
 #[test]
 fn dib_with_core_header_keeps_its_color_table() {
@@ -197,6 +353,34 @@ fn dib_with_core_header_keeps_its_color_table() {
     dib.extend(&BLUE[..3]);
     dib.extend(&RED[..3]);
     dib.extend([0b1000_0000, 0, 0, 0]);
+
+    let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
+    let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+        .expect("conversion failed");
+
+    assert_eq!(embedded_bmp(&svg)[14..], dib);
+}
+
+/// A BitmapV4Header contains the masks, so no others follow it.
+#[test]
+fn dib_with_v4_header_has_no_masks_behind_it() {
+    let mut dib = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 16,
+        compression: BI_BITFIELDS,
+        image_size: 0,
+        color_used: 0,
+        colors: vec![],
+        data: vec![],
+    }
+    .header();
+    dib[..4].copy_from_slice(&108_u32.to_le_bytes());
+    dib.extend(MASKS_565.concat());
+    dib.extend(0_u32.to_le_bytes()); // AlphaMask
+    dib.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
+    dib.extend([0; 48]); // Endpoints, GammaRed, GammaGreen, GammaBlue
+    dib.extend([0x00, 0xF8, 0x1F, 0x00]);
 
     let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
     let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
