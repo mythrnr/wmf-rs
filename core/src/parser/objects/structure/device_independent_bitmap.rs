@@ -123,8 +123,8 @@ impl Colors {
         for _ in 0..3 {
             let mask: u32 = read_field(buf, &mut consumed_bytes)?;
             // `RGBQuad::parse` would reject a mask that uses the highest byte.
-            let [red, green, blue, reserved] = mask.to_le_bytes();
-            masks.push(crate::parser::RGBQuad { red, green, blue, reserved });
+            let [blue, green, red, reserved] = mask.to_le_bytes();
+            masks.push(crate::parser::RGBQuad { blue, green, red, reserved });
         }
 
         if !matches!(color_usage, crate::parser::ColorUsage::DIB_PAL_INDICES) {

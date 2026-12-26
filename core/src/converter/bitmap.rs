@@ -26,11 +26,11 @@ impl From<DeviceIndependentBitmap> for Bitmap {
         let colors = match dib.colors {
             Colors::RGBQuad(values) => values
                 .into_iter()
-                .flat_map(|v| [v.red, v.green, v.blue, v.reserved])
+                .flat_map(|v| [v.blue, v.green, v.red, v.reserved])
                 .collect(),
             Colors::RGBTriple(values) => values
                 .into_iter()
-                .flat_map(|v| [v.red, v.green, v.blue])
+                .flat_map(|v| [v.blue, v.green, v.red])
                 .collect(),
             Colors::Null | Colors::PaletteIndices(_) => vec![],
         };
@@ -303,11 +303,11 @@ impl From<(ColorRef, HatchStyle)> for Bitmap {
                 color_important: 2,
             }),
             colors: Colors::RGBQuad(vec![
-                RGBQuad { red: 0, green: 0, blue: 0, reserved: 0 },
+                RGBQuad { blue: 0, green: 0, red: 0, reserved: 0 },
                 RGBQuad {
-                    red: color_ref.red,
-                    green: color_ref.green,
                     blue: color_ref.blue,
+                    green: color_ref.green,
+                    red: color_ref.red,
                     reserved: 0,
                 },
             ]),

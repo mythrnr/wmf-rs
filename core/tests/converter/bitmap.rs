@@ -406,6 +406,52 @@ fn dib_is_embedded_by_records_without_color_usage() {
     }
 }
 
+#[test]
+fn hatch_is_drawn_in_its_color() {
+    use wmf_core::{
+        converter::Bitmap,
+        parser::{ColorRef, HatchStyle},
+    };
+
+    struct TestCase {
+        desc: &'static str,
+        /// Red, green and blue.
+        color: [u8; 3],
+        expected: [u8; 4],
+    }
+
+    let cases = [
+        TestCase { desc: "red", color: [0xFF, 0x00, 0x00], expected: RED },
+        TestCase {
+            desc: "green",
+            color: [0x00, 0xFF, 0x00],
+            expected: [0x00, 0xFF, 0x00, 0x00],
+        },
+        TestCase { desc: "blue", color: [0x00, 0x00, 0xFF], expected: BLUE },
+        TestCase {
+            desc: "mixed",
+            color: [0x12, 0x34, 0x56],
+            expected: [0x56, 0x34, 0x12, 0x00],
+        },
+    ];
+
+    for case in cases {
+        let [red, green, blue] = case.color;
+        let bitmap = Bitmap::from((
+            ColorRef { red, green, blue, reserved: 0 },
+            HatchStyle::HS_CROSS,
+        ));
+
+        // The color table follows the headers of 14 and 40 bytes.
+        assert_eq!(
+            bitmap.as_slice()[54..62],
+            [BLACK, case.expected].concat(),
+            "{}",
+            case.desc,
+        );
+    }
+}
+
 /// The color table of a BitmapCoreHeader has 3 bytes per entry.
 #[test]
 fn dib_with_core_header_keeps_its_color_table() {
