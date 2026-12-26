@@ -287,57 +287,122 @@ fn dib_with_color_masks_is_embedded_with_them() {
     }
 }
 
-/// These records have no field for the color usage.
+/// These records have no field for the color usage, so their color tables
+/// always contain RGB values.
 #[test]
-fn dib_with_color_masks_is_embedded_by_records_without_color_usage() {
-    struct TestCase {
+fn dib_is_embedded_by_records_without_color_usage() {
+    struct Record {
         desc: &'static str,
-        record_type: u16,
+        function: u16,
         /// The fields between the raster operation and the DIB.
         fields: &'static [u16],
     }
 
-    let cases = [
-        TestCase {
+    struct TestCase {
+        desc: &'static str,
+        dib: Dib,
+    }
+
+    let records = [
+        Record {
             desc: "META_DIBBITBLT",
-            record_type: META_DIBBITBLT,
+            function: META_DIBBITBLT,
             // YSrc, XSrc, Height, Width, YDest, XDest
             fields: &[0, 0, 1, 2, 0, 0],
         },
-        TestCase {
+        Record {
             desc: "META_DIBSTRETCHBLT",
-            record_type: META_DIBSTRETCHBLT,
+            function: META_DIBSTRETCHBLT,
             // SrcHeight, SrcWidth, YSrc, XSrc,
             // DestHeight, DestWidth, YDest, XDest
             fields: &[1, 2, 0, 0, 1, 2, 0, 0],
         },
     ];
-    let dib = Dib {
+
+    let bits_1 = Dib {
         width: 2,
         height: 1,
-        bit_count: 16,
-        compression: BI_BITFIELDS,
+        bit_count: 1,
+        compression: BI_RGB,
         image_size: 0,
         color_used: 0,
-        colors: MASKS_565.to_vec(),
-        data: vec![0x00, 0xF8, 0x1F, 0x00],
+        colors: vec![BLUE, RED],
+        data: vec![0b0100_0000, 0, 0, 0],
     };
+    let cases = [
+        TestCase {
+            desc: "1 bit per pixel with a full color table",
+            dib: bits_1.clone(),
+        },
+        TestCase {
+            desc: "4 bits per pixel with a partial color table",
+            dib: Dib {
+                bit_count: 4,
+                color_used: 2,
+                data: vec![0x01, 0, 0, 0],
+                ..bits_1.clone()
+            },
+        },
+        TestCase {
+            desc: "8 bits per pixel with a partial color table",
+            dib: Dib {
+                bit_count: 8,
+                color_used: 2,
+                data: vec![0, 1, 0, 0],
+                ..bits_1.clone()
+            },
+        },
+        TestCase {
+            desc: "RLE8",
+            dib: Dib {
+                bit_count: 8,
+                compression: BI_RLE8,
+                image_size: 6,
+                color_used: 2,
+                // 1 x index 0, 1 x index 1, end of bitmap
+                data: vec![1, 0, 1, 1, 0, 1],
+                ..bits_1.clone()
+            },
+        },
+        TestCase {
+            desc: "16 bits per pixel with color masks",
+            dib: Dib {
+                bit_count: 16,
+                compression: BI_BITFIELDS,
+                colors: MASKS_565.to_vec(),
+                data: vec![0x00, 0xF8, 0x1F, 0x00],
+                ..bits_1.clone()
+            },
+        },
+        TestCase {
+            desc: "24 bits per pixel",
+            dib: Dib {
+                bit_count: 24,
+                colors: vec![],
+                data: vec![1, 2, 3, 4, 5, 6, 0, 0],
+                ..bits_1
+            },
+        },
+    ];
 
-    for (i, case) in cases.iter().enumerate() {
-        let mut params = SRCCOPY.to_le_bytes().to_vec();
-        for value in case.fields {
-            params.extend(value.to_le_bytes());
+    for record in &records {
+        for (i, case) in cases.iter().enumerate() {
+            let desc = format!("{}: case {i}: {}", record.desc, case.desc);
+            let mut params = SRCCOPY.to_le_bytes().to_vec();
+            for value in record.fields {
+                params.extend(value.to_le_bytes());
+            }
+            params.extend(case.dib.to_bytes());
+
+            let record = super::record_from_bytes(record.function, &params);
+            let wmf = super::wmf(0, &[record]);
+            let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+                .unwrap_or_else(|err| {
+                    panic!("{desc}: conversion failed: {err}")
+                });
+
+            assert_eq!(embedded_bmp(&svg), case.dib.to_bmp(), "{desc}");
         }
-        params.extend(dib.to_bytes());
-
-        let record = super::record_from_bytes(case.record_type, &params);
-        let wmf = super::wmf(0, &[record]);
-        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
-            .unwrap_or_else(|err| {
-                panic!("case {i}: {}: conversion failed: {err}", case.desc)
-            });
-
-        assert_eq!(embedded_bmp(&svg), dib.to_bmp(), "case {i}: {}", case.desc,);
     }
 }
 
