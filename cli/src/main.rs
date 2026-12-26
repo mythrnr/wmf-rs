@@ -42,10 +42,20 @@ impl Cli {
             return Self::write_default_output(&svg);
         }
 
-        std::fs::write(&self.output, svg).inspect_err(|_| {
+        // Not `std::fs::write`, which does not tell a file that could not be
+        // opened, and still has its content, from one that was truncated.
+        let mut file = std::fs::File::create(&self.output)?;
+        // A pipe, a device or a link like `/dev/stdout` must not be removed.
+        // `file.metadata()` would describe the target of a link.
+        let is_document = std::fs::symlink_metadata(&self.output)
+            .is_ok_and(|metadata| metadata.is_file());
+
+        std::io::Write::write_all(&mut file, &svg).inspect_err(|_| {
             // Do not leave a truncated document behind. The error that caused
             // it is the one to report.
-            let _ = std::fs::remove_file(&self.output);
+            if is_document {
+                let _ = std::fs::remove_file(&self.output);
+            }
         })?;
 
         Ok(())

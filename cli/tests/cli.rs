@@ -20,6 +20,15 @@ fn create_directory(name: &str) -> std::path::PathBuf {
     path
 }
 
+/// Returns a metafile whose document is larger than what a pipe buffers.
+#[cfg(unix)]
+fn large_wmf() -> Vec<u8> {
+    let rectangle = [7, 0, 0, 0, 0x1B, 0x04, 9, 0, 9, 0, 0, 0, 0, 0];
+    let (header, end) = WMF.split_at(18);
+
+    [header, &rectangle.repeat(10_000), end].concat()
+}
+
 /// Runs wmf-cli in `directory` and returns whether it succeeded.
 fn run(directory: &std::path::Path, args: &[&str]) -> bool {
     std::process::Command::new(env!("CARGO_BIN_EXE_wmf-cli"))
@@ -76,6 +85,82 @@ fn hard_link_is_written_through_only_if_named() {
             "case {i}: {}: target was overwritten",
             case.desc,
         );
+    }
+}
+
+/// Only a document that was started is worth removing, not a file that could
+/// not be opened.
+#[test]
+fn output_that_cannot_be_opened_is_kept() {
+    let directory = create_directory("cannot_be_opened");
+    let output = directory.join("given.svg");
+    std::fs::write(&output, PREVIOUS_CONTENT).unwrap();
+    let mut permissions = std::fs::metadata(&output).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&output, permissions).unwrap();
+
+    // Permissions do not stop root.
+    if std::fs::OpenOptions::new().write(true).open(&output).is_ok() {
+        return;
+    }
+
+    assert!(!run(&directory, &["-i", "valid.wmf", "-o", "given.svg"]));
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), PREVIOUS_CONTENT);
+}
+
+/// A pipe or a device like `/dev/stdout` holds no document to remove.
+#[cfg(unix)]
+#[test]
+fn pipe_is_kept_if_its_reader_stops() {
+    let directory = create_directory("pipe");
+    let pipe = directory.join("pipe");
+    let made =
+        std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+
+    // A smaller document could be written before the reader stops.
+    std::fs::write(directory.join("large.wmf"), large_wmf()).unwrap();
+    // If the conversion failed, the reader would wait forever for a writer.
+    assert!(run(&directory, &["-i", "large.wmf"]));
+
+    let reader = std::thread::spawn({
+        let pipe = pipe.clone();
+        move || {
+            let mut file = std::fs::File::open(pipe).unwrap();
+            std::io::Read::read_exact(&mut file, &mut [0; 1]).unwrap();
+        }
+    });
+
+    assert!(!run(&directory, &["-i", "large.wmf", "-o", "pipe"]));
+    reader.join().unwrap();
+    assert!(pipe.exists());
+}
+
+/// A link like `/dev/stdout` is not the document, even if it leads to one.
+#[cfg(unix)]
+#[test]
+fn partial_output_is_removed_unless_it_is_a_link() {
+    for is_link in [false, true] {
+        let directory = create_directory(&format!("partial_{is_link}"));
+        let output = directory.join("given.svg");
+        std::fs::write(directory.join("large.wmf"), large_wmf()).unwrap();
+        if is_link {
+            std::os::unix::fs::symlink("target", &output).unwrap();
+        }
+
+        // Ignoring the signal makes the write fail at the limit instead.
+        let status = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_wmf-cli"))
+            .args(["-i", "large.wmf", "-o", "given.svg"])
+            .current_dir(&directory)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+
+        assert_eq!(status.code(), Some(1), "output is a link: {is_link}");
+        assert_eq!(output.is_symlink(), is_link);
+        assert_eq!(output.exists(), is_link);
     }
 }
 
