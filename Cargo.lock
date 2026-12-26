@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "wmf-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "clap",
  "tracing",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "wmf-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64",
  "codepage",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "wmf-wasm"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "console_error_panic_hook",
  "tracing-wasm",
