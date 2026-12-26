@@ -282,7 +282,7 @@ impl DeviceContext {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     pub x: i16,
     pub y: i16,
@@ -354,6 +354,12 @@ impl Window {
 impl Window {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Returns what decides about the conversion of coordinates, without the
+    /// bounds of what has been drawn.
+    pub fn mapping(&self) -> Self {
+        Self { x: 0, y: 0, min_x: 0, min_y: 0, ..self.clone() }
     }
 
     pub fn ext(&mut self, x: i16, y: i16) {

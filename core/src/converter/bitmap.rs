@@ -18,9 +18,30 @@ impl Bitmap {
 }
 
 impl From<DeviceIndependentBitmap> for Bitmap {
+    /// Wraps `dib` in a BMP file.
+    ///
+    /// Indexed colors are kept, because expanding them would make a bitmap up
+    /// to 24 times larger.
     fn from(dib: DeviceIndependentBitmap) -> Self {
-        let dib = dib.expand_color_palette();
-
+        let colors = match dib.colors {
+            Colors::RGBQuad(values) => values
+                .into_iter()
+                .flat_map(|v| [v.red, v.green, v.blue, v.reserved])
+                .collect(),
+            Colors::RGBTriple(values) => values
+                .into_iter()
+                .flat_map(|v| [v.red, v.green, v.blue])
+                .collect(),
+            Colors::Null | Colors::PaletteIndices(_) => vec![],
+        };
+        // The table never has more entries than the bit count allows, but a
+        // reader could take a larger value from the file literally.
+        let max_colors = match dib.dib_header_info.bit_count() {
+            BitCount::BI_BITCOUNT_1
+            | BitCount::BI_BITCOUNT_2
+            | BitCount::BI_BITCOUNT_3 => dib.dib_header_info.color_used(),
+            _ => u32::MAX,
+        };
         let mut info_header = vec![];
 
         match dib.dib_header_info {
@@ -59,7 +80,7 @@ impl From<DeviceIndependentBitmap> for Bitmap {
                 info_header.extend(image_size.to_le_bytes());
                 info_header.extend(x_pels_per_meter.to_le_bytes());
                 info_header.extend(y_pels_per_meter.to_le_bytes());
-                info_header.extend(color_used.to_le_bytes());
+                info_header.extend(color_used.min(max_colors).to_le_bytes());
                 info_header.extend(color_important.to_le_bytes());
             }
             BitmapInfoHeader::V4(BitmapInfoHeaderV4 {
@@ -93,7 +114,7 @@ impl From<DeviceIndependentBitmap> for Bitmap {
                 info_header.extend(image_size.to_le_bytes());
                 info_header.extend(x_pels_per_meter.to_le_bytes());
                 info_header.extend(y_pels_per_meter.to_le_bytes());
-                info_header.extend(color_used.to_le_bytes());
+                info_header.extend(color_used.min(max_colors).to_le_bytes());
                 info_header.extend(color_important.to_le_bytes());
                 info_header.extend(red_mask.to_le_bytes());
                 info_header.extend(green_mask.to_le_bytes());
@@ -148,7 +169,7 @@ impl From<DeviceIndependentBitmap> for Bitmap {
                 info_header.extend(image_size.to_le_bytes());
                 info_header.extend(x_pels_per_meter.to_le_bytes());
                 info_header.extend(y_pels_per_meter.to_le_bytes());
-                info_header.extend(color_used.to_le_bytes());
+                info_header.extend(color_used.min(max_colors).to_le_bytes());
                 info_header.extend(color_important.to_le_bytes());
                 info_header.extend(red_mask.to_le_bytes());
                 info_header.extend(green_mask.to_le_bytes());
@@ -174,12 +195,7 @@ impl From<DeviceIndependentBitmap> for Bitmap {
             }
         }
 
-        // Only compressed bitmaps still have a color table here.
-        if let Colors::RGBQuad(values) = dib.colors {
-            for v in values {
-                info_header.extend([v.red, v.green, v.blue, v.reserved]);
-            }
-        }
+        info_header.extend(colors);
 
         let data = dib.bitmap_buffer.a_data;
 
@@ -286,241 +302,17 @@ impl From<(ColorRef, HatchStyle)> for Bitmap {
                 color_used: 2,
                 color_important: 2,
             }),
-            colors: Colors::RGBTriple(vec![
-                RGBTriple { red: 0, green: 0, blue: 0 },
-                RGBTriple {
+            colors: Colors::RGBQuad(vec![
+                RGBQuad { red: 0, green: 0, blue: 0, reserved: 0 },
+                RGBQuad {
                     red: color_ref.red,
                     green: color_ref.green,
                     blue: color_ref.blue,
+                    reserved: 0,
                 },
             ]),
             bitmap_buffer: BitmapBuffer { a_data },
         }
         .into()
-    }
-}
-
-impl DeviceIndependentBitmap {
-    fn expand_color_palette(self) -> Self {
-        if matches!(
-            self.colors,
-            crate::parser::Colors::Null
-                | crate::parser::Colors::PaletteIndices(_)
-        ) || self.dib_header_info.is_compressed()
-        {
-            return self;
-        }
-
-        let Self { dib_header_info, colors, bitmap_buffer } = self;
-        let bit_count = dib_header_info.bit_count();
-        let palette: Vec<[u8; 3]> = match colors {
-            Colors::RGBTriple(values) => {
-                values.into_iter().map(|v| [v.red, v.green, v.blue]).collect()
-            }
-            Colors::RGBQuad(values) => {
-                values.into_iter().map(|v| [v.red, v.green, v.blue]).collect()
-            }
-            _ => unreachable!(),
-        };
-
-        let new_bit_count = crate::parser::BitCount::BI_BITCOUNT_5;
-        // With 3 bytes per pixel, the padding up to a multiple of 4 bytes is
-        // the width modulo 4. Unlike the row size, this cannot overflow.
-        let new_line_padding = dib_header_info.width() % 4;
-
-        // Where usize has 32 bits, the row size can overflow. The saturated
-        // value is longer than any record, so no row is found then.
-        let line_bits =
-            dib_header_info.width().saturating_mul(bit_count as usize);
-        // `chunks_exact` panics for 0, which an empty row would result in.
-        let line_bytes = (line_bits.div_ceil(32) * 4).max(4);
-        let mut new_data = vec![];
-
-        for line in bitmap_buffer
-            .a_data
-            .chunks_exact(line_bytes)
-            .take(dib_header_info.height())
-        {
-            let mut reader = BitReader::new(line);
-
-            for _ in 0..dib_header_info.width() {
-                let Some(idx) = reader.read_bits(bit_count as u8) else {
-                    break;
-                };
-
-                let rgb =
-                    palette.get(idx as usize).copied().unwrap_or_else(|| {
-                        warn!(
-                            index = idx,
-                            palette_size = palette.len(),
-                            "palette index out of bounds, using black",
-                        );
-                        [0x00, 0x00, 0x00]
-                    });
-
-                new_data.extend(rgb);
-            }
-
-            new_data.extend(core::iter::repeat_n(0, new_line_padding));
-        }
-
-        Self {
-            dib_header_info: match dib_header_info {
-                crate::parser::BitmapInfoHeader::Core(v) => {
-                    crate::parser::BitmapInfoHeader::Core(v)
-                }
-                crate::parser::BitmapInfoHeader::Info(v) => {
-                    crate::parser::BitmapInfoHeader::Info(
-                        crate::parser::BitmapInfoHeaderInfo {
-                            bit_count: new_bit_count,
-                            ..v
-                        },
-                    )
-                }
-                crate::parser::BitmapInfoHeader::V4(v) => {
-                    crate::parser::BitmapInfoHeader::V4(
-                        crate::parser::BitmapInfoHeaderV4 {
-                            bit_count: new_bit_count,
-                            ..v
-                        },
-                    )
-                }
-                crate::parser::BitmapInfoHeader::V5(v) => {
-                    crate::parser::BitmapInfoHeader::V5(
-                        crate::parser::BitmapInfoHeaderV5 {
-                            bit_count: new_bit_count,
-                            ..v
-                        },
-                    )
-                }
-            },
-            colors: crate::parser::Colors::Null,
-            bitmap_buffer: crate::parser::BitmapBuffer { a_data: new_data },
-        }
-    }
-}
-
-struct BitReader<'a> {
-    data: &'a [u8],
-    byte_index: usize,
-    bit_index: u8,
-}
-
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        BitReader { data, byte_index: 0, bit_index: 0 }
-    }
-
-    fn read_bits(&mut self, num_bits: u8) -> Option<u32> {
-        if num_bits == 0 || num_bits > 32 {
-            return None;
-        }
-
-        let mut value = 0u32;
-        for _ in 0..num_bits {
-            if self.byte_index >= self.data.len() {
-                return None;
-            }
-
-            let bit = (self.data[self.byte_index] >> (7 - self.bit_index)) & 1;
-            value = (value << 1) | u32::from(bit);
-
-            self.bit_index += 1;
-            if self.bit_index >= 8 {
-                self.bit_index = 0;
-                self.byte_index += 1;
-            }
-        }
-
-        Some(value)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The fields of a DIB are public, so its buffer does not have to match
-    /// the header, although the parser never produces such a value.
-    #[test]
-    fn expand_color_palette_stops_at_the_end_of_the_buffer() {
-        struct TestCase {
-            desc: &'static str,
-            width: i32,
-            height: i32,
-            a_data: Vec<u8>,
-            expected: Vec<u8>,
-        }
-
-        let row = [7, 8, 9, 7, 8, 9, 0, 0];
-        let cases = [
-            TestCase {
-                desc: "Second row is missing",
-                width: 2,
-                height: 2,
-                a_data: vec![0; 4],
-                expected: row.to_vec(),
-            },
-            TestCase {
-                desc: "Second row is incomplete",
-                width: 2,
-                height: 2,
-                a_data: vec![0; 7],
-                expected: row.to_vec(),
-            },
-            TestCase {
-                desc: "More rows than the height",
-                width: 2,
-                height: -1,
-                a_data: vec![0; 12],
-                expected: row.to_vec(),
-            },
-            TestCase {
-                desc: "Empty buffer",
-                width: i32::MAX,
-                height: i32::MAX,
-                a_data: vec![],
-                expected: vec![],
-            },
-            TestCase {
-                desc: "Empty rows",
-                width: 0,
-                height: 1,
-                a_data: vec![],
-                expected: vec![],
-            },
-        ];
-
-        for (i, case) in cases.into_iter().enumerate() {
-            let dib = DeviceIndependentBitmap {
-                dib_header_info: BitmapInfoHeader::Info(BitmapInfoHeaderInfo {
-                    header_size: 40,
-                    width: case.width,
-                    height: case.height,
-                    planes: 1,
-                    bit_count: BitCount::BI_BITCOUNT_3,
-                    compression: Compression::BI_RGB,
-                    image_size: 0,
-                    x_pels_per_meter: 0,
-                    y_pels_per_meter: 0,
-                    color_used: 1,
-                    color_important: 0,
-                }),
-                colors: Colors::RGBQuad(vec![RGBQuad {
-                    red: 7,
-                    green: 8,
-                    blue: 9,
-                    reserved: 0,
-                }]),
-                bitmap_buffer: BitmapBuffer { a_data: case.a_data },
-            };
-
-            assert_eq!(
-                dib.expand_color_palette().bitmap_buffer.a_data,
-                case.expected,
-                "case {i}: {}",
-                case.desc,
-            );
-        }
     }
 }

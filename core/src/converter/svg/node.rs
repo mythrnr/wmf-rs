@@ -47,15 +47,22 @@ impl Node {
         self
     }
 
-    fn escape_text(value: impl ToString) -> String {
-        let s = value.to_string();
-        let mut out = String::with_capacity(s.len());
+    /// Writes `value` with everything escaped that has a meaning in XML, or
+    /// left out if XML does not allow it.
+    fn write_escaped(
+        f: &mut core::fmt::Formatter<'_>,
+        value: &str,
+        is_attribute: bool,
+    ) -> core::fmt::Result {
+        use core::fmt::Write;
 
-        for c in s.chars() {
+        for c in value.chars() {
             match c {
-                '&' => out.push_str("&amp;"),
-                '<' => out.push_str("&lt;"),
-                '>' => out.push_str("&gt;"),
+                '&' => f.write_str("&amp;")?,
+                '<' => f.write_str("&lt;")?,
+                '>' => f.write_str("&gt;")?,
+                '"' if is_attribute => f.write_str("&quot;")?,
+                '\'' if is_attribute => f.write_str("&apos;")?,
                 // XML 1.0 valid chars: #x9 | #xA | #xD |
                 // [#x20-#xD7FF] | [#xE000-#xFFFD] |
                 // [#x10000-#x10FFFF].
@@ -71,17 +78,13 @@ impl Node {
                         || (code & 0xFFFE) == 0xFFFE;
 
                     if !is_nonchar {
-                        out.push(c);
+                        f.write_char(c)?;
                     }
                 }
             }
         }
 
-        out
-    }
-
-    fn escape_attr(value: impl ToString) -> String {
-        Self::escape_text(value).replace('"', "&quot;").replace('\'', "&apos;")
+        Ok(())
     }
 }
 
@@ -92,7 +95,9 @@ impl core::fmt::Display for Node {
                 write!(f, "<{name}")?;
 
                 for (k, v) in &self.attrs {
-                    write!(f, r#" {k}="{}""#, Self::escape_attr(v))?;
+                    write!(f, " {k}=\"")?;
+                    Self::write_escaped(f, v, true)?;
+                    f.write_str("\"")?;
                 }
 
                 write!(f, ">")?;
@@ -103,9 +108,7 @@ impl core::fmt::Display for Node {
 
                 write!(f, "</{name}>")
             }
-            NodeType::Text(value) => {
-                write!(f, "{}", Self::escape_text(value))
-            }
+            NodeType::Text(value) => Self::write_escaped(f, value, false),
         }
     }
 }
@@ -156,6 +159,10 @@ impl Data {
     pub fn move_to(mut self, param: impl core::fmt::Display) -> Self {
         self.push_command("M", param);
         self
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 }
 

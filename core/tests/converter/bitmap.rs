@@ -1,3 +1,4 @@
+const BI_BITFIELDS: u32 = 3;
 const BI_RGB: u32 = 0;
 const BI_RLE8: u32 = 1;
 const BI_RLE4: u32 = 2;
@@ -58,18 +59,15 @@ impl Dib {
 }
 
 /// A metafile that draws `dib` with a single META_SETDIBTODEV record.
-fn wmf_with_dib(color_usage: u16, dib: &Dib) -> Vec<u8> {
+fn wmf_with_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
     let mut params = color_usage.to_le_bytes().to_vec();
     // ScanCount, StartScan, yDib, xDib, Height, Width, yDest, xDest
     for value in [1_u16, 0, 0, 0, 10, 10, 0, 0] {
         params.extend(value.to_le_bytes());
     }
-    params.extend(dib.to_bytes());
+    params.extend(dib);
 
-    super::wmf_binary(&[
-        super::record_from_bytes(META_SETDIBTODEV, &params),
-        super::record(super::META_EOF, &[]),
-    ])
+    super::wmf(0, &[super::record_from_bytes(META_SETDIBTODEV, &params)])
 }
 
 /// Returns the content of the only image in the document.
@@ -105,13 +103,6 @@ fn dib_is_embedded_as_bmp() {
         colors: vec![BLUE, RED],
         data: vec![1, 0, 0, 0],
     };
-    let expanded = Dib {
-        bit_count: 24,
-        colors: vec![],
-        // One red and one blue pixel, padded to a multiple of 4 bytes.
-        data: vec![0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00],
-        ..base.clone()
-    };
     let rle8 = Dib {
         width: 4,
         compression: BI_RLE8,
@@ -121,47 +112,36 @@ fn dib_is_embedded_as_bmp() {
         ..base.clone()
     };
 
+    let bit_fields = Dib {
+        bit_count: 16,
+        compression: BI_BITFIELDS,
+        color_used: 3,
+        colors: vec![[0x00, 0xF8, 0x00, 0x00], [0xE0, 0x07, 0x00, 0x00], [
+            0x1F, 0x00, 0x00, 0x00,
+        ]],
+        ..base.clone()
+    };
+
     let cases = [
         TestCase {
-            desc: "Indexed colors are expanded to 24 bits per pixel",
+            desc: "Indexed colors are kept, with their color table",
             dib: base.clone(),
-            expected: expanded.clone(),
-        },
-        TestCase {
-            desc: "Rows are expanded one by one, without their padding",
-            dib: Dib {
-                height: 2,
-                data: vec![1, 0, 0xEE, 0xEE, 0, 1, 0xEE, 0xEE],
-                ..base.clone()
-            },
-            expected: Dib {
-                height: 2,
-                data: vec![
-                    0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, //
-                    0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00,
-                ],
-                ..expanded.clone()
-            },
+            expected: base.clone(),
         },
         TestCase {
             desc: "ColorUsed 0 stands for a full color table",
-            dib: Dib {
-                bit_count: 1,
-                color_used: 0,
-                data: vec![0b1000_0000, 0, 0, 0],
-                ..base.clone()
-            },
-            expected: Dib { color_used: 0, ..expanded.clone() },
+            dib: Dib { bit_count: 1, color_used: 0, ..base.clone() },
+            expected: Dib { bit_count: 1, color_used: 0, ..base.clone() },
         },
         TestCase {
-            desc: "ColorUsed above the maximum stands for the maximum",
-            dib: Dib {
-                bit_count: 1,
-                color_used: 3,
-                data: vec![0b1000_0000, 0, 0, 0],
-                ..base.clone()
-            },
-            expected: Dib { color_used: 3, ..expanded },
+            desc: "ColorUsed above the maximum is corrected",
+            dib: Dib { bit_count: 1, color_used: 3, ..base.clone() },
+            expected: Dib { bit_count: 1, color_used: 2, ..base.clone() },
+        },
+        TestCase {
+            desc: "Color masks are kept in place of the color table",
+            dib: bit_fields.clone(),
+            expected: bit_fields,
         },
         TestCase {
             desc: "RLE8 is kept as it is, with its color table",
@@ -190,7 +170,7 @@ fn dib_is_embedded_as_bmp() {
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let wmf = wmf_with_dib(DIB_RGB_COLORS, &case.dib);
+        let wmf = wmf_with_dib(DIB_RGB_COLORS, &case.dib.to_bytes());
         let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
             .unwrap_or_else(|err| {
                 panic!("case {i}: {}: conversion failed: {err}", case.desc)
@@ -203,6 +183,26 @@ fn dib_is_embedded_as_bmp() {
             case.desc,
         );
     }
+}
+
+/// The color table of a BitmapCoreHeader has 3 bytes per entry.
+#[test]
+fn dib_with_core_header_keeps_its_color_table() {
+    let mut dib = Vec::new();
+    dib.extend(12_u32.to_le_bytes()); // HeaderSize
+    dib.extend(2_u16.to_le_bytes()); // Width
+    dib.extend(1_u16.to_le_bytes()); // Height
+    dib.extend(1_u16.to_le_bytes()); // Planes
+    dib.extend(1_u16.to_le_bytes()); // BitCount
+    dib.extend(&BLUE[..3]);
+    dib.extend(&RED[..3]);
+    dib.extend([0b1000_0000, 0, 0, 0]);
+
+    let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
+    let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+        .expect("conversion failed");
+
+    assert_eq!(embedded_bmp(&svg)[14..], dib);
 }
 
 /// None of these files is larger than a few hundred bytes, so whatever the
@@ -301,7 +301,7 @@ fn dib_header_does_not_control_resource_use() {
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let wmf = wmf_with_dib(case.color_usage, &case.dib);
+        let wmf = wmf_with_dib(case.color_usage, &case.dib.to_bytes());
         let (result, heap) = crate::allocation::measure(|| {
             wmf_core::converter::convert_to_svg(wmf.as_slice())
         });
