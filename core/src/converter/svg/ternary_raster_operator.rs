@@ -68,6 +68,7 @@ impl TernaryRasterOperator {
     pub fn run(
         self,
         document: &mut Document,
+        log_limit: &mut LogLimit,
     ) -> Result<Option<Node>, TernaryRasterOperationError> {
         if self.operation.use_selected_brush() && self.brush.is_none() {
             return Err(TernaryRasterOperationError::NoBrush {
@@ -107,19 +108,25 @@ impl TernaryRasterOperator {
             TernaryRasterOperation::SRCERASE => {
                 // S & ~D: no exact SVG equivalent; render
                 // source as approximation
-                info!(
-                    "SRCERASE (S & ~D): approximated as source copy \
-                     (destination masking not available)",
-                );
+                if log_limit.allow() {
+                    info!(
+                        "SRCERASE (S & ~D): approximated as source copy \
+                         (destination masking not available)",
+                    );
+                }
+
                 self.source_image()
             }
             TernaryRasterOperation::NOTSRCERASE => {
                 // ~(S | D): no exact SVG equivalent; render
                 // inverted source as approximation
-                info!(
-                    "NOTSRCERASE ~(S | D): approximated as inverted source \
-                     (destination not available)",
-                );
+                if log_limit.allow() {
+                    info!(
+                        "NOTSRCERASE ~(S | D): approximated as inverted \
+                         source (destination not available)",
+                    );
+                }
+
                 self.source_image_inverted(document)
             }
             TernaryRasterOperation::DSTINVERT => {
@@ -154,7 +161,12 @@ impl TernaryRasterOperator {
                     .set("filter", url_string(format!("#{filter_id}").as_str()))
             }
             operation => {
-                info!(?operation, "TernaryRasterOperation is not implemented",);
+                if log_limit.allow() {
+                    info!(
+                        ?operation,
+                        "TernaryRasterOperation is not implemented",
+                    );
+                }
 
                 return Ok(None);
             }

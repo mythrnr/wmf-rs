@@ -17,8 +17,9 @@ pub enum PlayError {
 /// Generates default implementations for the record handlers of
 /// [`Player`].
 ///
-/// Each generated handler logs the record as skipped and returns the
-/// player unchanged. Handler names are listed explicitly because they do
+/// Each generated handler logs the record as skipped at the debug level,
+/// because it cannot limit the number of messages, and returns the player
+/// unchanged. Handler names are listed explicitly because they do
 /// not derive mechanically from record type names (e.g. `META_SETROP2`
 /// maps to `set_raster_operation`).
 macro_rules! default_record_handlers {
@@ -33,7 +34,7 @@ macro_rules! default_record_handlers {
                 _record_number: usize,
                 _record: $record,
             ) -> Result<Self, PlayError> {
-                info!(concat!(
+                debug!(concat!(
                     stringify!($record),
                     ": skipped (not implemented)"
                 ));
@@ -47,8 +48,8 @@ macro_rules! default_record_handlers {
 ///
 /// Only [`Player::generate`] and [`Player::header`] are required. Every
 /// other record handler has a default implementation that logs the record
-/// as skipped and returns the player unchanged, so an implementation
-/// overrides only the records its output format supports.
+/// as skipped at the debug level and returns the player unchanged, so an
+/// implementation overrides only the records its output format supports.
 pub trait Player: Sized {
     /// Call after converting to write output.
     fn generate(self) -> Result<Vec<u8>, PlayError>;

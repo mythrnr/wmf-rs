@@ -32,7 +32,7 @@ impl ColorRef {
         let mut reserved: u8 = read_field(buf, &mut consumed_bytes)?;
 
         if reserved != 0x00 {
-            warn!(
+            debug!(
                 reserved = %format!("{reserved:#04X}"),
                 "The reserved field is replaced by 0x00; MS-WMF states that \
                 this field MUST be 0x00",
