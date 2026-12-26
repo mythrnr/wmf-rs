@@ -77,6 +77,23 @@ impl BitmapInfoHeader {
         }
     }
 
+    /// Returns whether the masks for red, green and blue are stored between
+    /// this header and the color table.
+    ///
+    /// ColorUsed does not include them. The larger headers have fields for the
+    /// masks instead.
+    pub(crate) fn is_followed_by_color_masks(&self) -> bool {
+        matches!(
+            self,
+            Self::Info(BitmapInfoHeaderInfo {
+                bit_count: crate::parser::BitCount::BI_BITCOUNT_4
+                    | crate::parser::BitCount::BI_BITCOUNT_6,
+                compression: crate::parser::Compression::BI_BITFIELDS,
+                ..
+            })
+        )
+    }
+
     pub fn size(&self) -> usize {
         let size = match self {
             Self::Core(BitmapInfoHeaderCore {
