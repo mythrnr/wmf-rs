@@ -17,7 +17,7 @@ pub struct TernaryRasterOperator {
     y: i16,
     height: i16,
     width: i16,
-    brush: Option<Brush>,
+    brush: Option<Arc<Brush>>,
     source: Option<Source>,
 }
 
@@ -50,7 +50,7 @@ impl TernaryRasterOperator {
         Self { operation, x, y, height, width, brush: None, source: None }
     }
 
-    pub fn brush(mut self, brush: Brush) -> Self {
+    pub fn brush(mut self, brush: Arc<Brush>) -> Self {
         self.brush = brush.into();
         self
     }
@@ -278,7 +278,7 @@ impl TernaryRasterOperator {
 
     /// Generate a rectangle filled with the pattern brush
     fn pattern_rect(&self, definitions: &mut Vec<Node>) -> Node {
-        let fill = match Fill::from(self.brush.as_ref().unwrap()) {
+        let fill = match Fill::from(self.brush.as_deref().unwrap()) {
             Fill::Pattern { pattern } => {
                 let id = Self::issue_id(definitions);
                 definitions.push(pattern.set("id", id.as_str()));

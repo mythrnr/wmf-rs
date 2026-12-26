@@ -1,4 +1,5 @@
 mod bitmap;
+mod object_table;
 
 use wmf_core::converter::{ConvertError, PlayError, Player};
 

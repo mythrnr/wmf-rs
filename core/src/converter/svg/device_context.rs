@@ -8,7 +8,6 @@ pub struct DeviceContext {
     pub drawing_position: PointS,
     pub layout: Layout,
     pub map_mode: MapMode,
-    pub object_table: GraphicsObjects,
     pub poly_fill_mode: PolyFillMode,
     pub stretch_mode: StretchMode,
     pub text_align_horizontal: TextAlignmentMode,
@@ -35,7 +34,6 @@ impl Default for DeviceContext {
             drawing_position: PointS { x: 0, y: 0 },
             layout: Layout::LAYOUT_LTR,
             map_mode: MapMode::MM_TEXT,
-            object_table: GraphicsObjects::new(0),
             poly_fill_mode: PolyFillMode::ALTERNATE,
             stretch_mode: StretchMode::BLACKONWHITE,
             text_align_horizontal: TextAlignmentMode::TA_LEFT,
@@ -58,10 +56,6 @@ impl Default for DeviceContext {
 impl DeviceContext {
     pub fn bk_mode(&mut self, bk_mode: MixMode) {
         self.bk_mode = bk_mode;
-    }
-
-    pub fn create_object_table(&mut self, length: u16) {
-        self.object_table = GraphicsObjects::new(length as usize);
     }
 
     pub fn clipping_region(&mut self, clipping_region: Rect) {

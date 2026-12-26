@@ -302,7 +302,7 @@ fn dib_header_does_not_control_resource_use() {
 
     for (i, case) in cases.iter().enumerate() {
         let wmf = wmf_with_dib(case.color_usage, &case.dib);
-        let (result, peak) = crate::allocation::peak_allocation(|| {
+        let (result, heap) = crate::allocation::measure(|| {
             wmf_core::converter::convert_to_svg(wmf.as_slice())
         });
 
@@ -313,9 +313,10 @@ fn dib_header_does_not_control_resource_use() {
             case.desc,
         );
         assert!(
-            peak <= MAX_PEAK_BYTES,
-            "case {i}: {}: held {peak} bytes for a file of {} bytes",
+            heap.peak <= MAX_PEAK_BYTES,
+            "case {i}: {}: held {} bytes for a file of {} bytes",
             case.desc,
+            heap.peak,
             wmf.len(),
         );
     }
