@@ -2,15 +2,15 @@
 /// Object.
 #[derive(Clone, Debug)]
 pub struct RGBQuad {
-    /// Red (1 byte): An 8-bit unsigned integer that defines the relative
-    /// intensity of red.
-    pub red: u8,
-    /// Green (1 byte): An 8-bit unsigned integer that defines the relative
-    /// intensity of green.
-    pub green: u8,
     /// Blue (1 byte): An 8-bit unsigned integer that defines the relative
     /// intensity of blue.
     pub blue: u8,
+    /// Green (1 byte): An 8-bit unsigned integer that defines the relative
+    /// intensity of green.
+    pub green: u8,
+    /// Red (1 byte): An 8-bit unsigned integer that defines the relative
+    /// intensity of red.
+    pub red: u8,
     /// Reserved (1 byte): An 8-bit unsigned integer that MUST be 0x00.
     pub reserved: u8,
 }
@@ -27,14 +27,14 @@ impl RGBQuad {
         use crate::parser::records::read_field;
 
         let mut consumed_bytes: usize = 0;
-        let red = read_field(buf, &mut consumed_bytes)?;
-        let green = read_field(buf, &mut consumed_bytes)?;
         let blue = read_field(buf, &mut consumed_bytes)?;
+        let green = read_field(buf, &mut consumed_bytes)?;
+        let red = read_field(buf, &mut consumed_bytes)?;
         let reserved = read_field(buf, &mut consumed_bytes)?;
 
         crate::parser::ParseError::expect_eq("reserved", reserved, 0x00_u8)?;
 
-        Ok((Self { red, green, blue, reserved }, consumed_bytes))
+        Ok((Self { blue, green, red, reserved }, consumed_bytes))
     }
 }
 
@@ -47,9 +47,9 @@ mod tests {
         let data = [0x10, 0x20, 0x30, 0x00];
         let mut reader = &data[..];
         let (q, consumed) = RGBQuad::parse(&mut reader).unwrap();
-        assert_eq!(q.red, 0x10);
+        assert_eq!(q.blue, 0x10);
         assert_eq!(q.green, 0x20);
-        assert_eq!(q.blue, 0x30);
+        assert_eq!(q.red, 0x30);
         assert_eq!(q.reserved, 0x00);
         assert_eq!(consumed, 4);
     }
