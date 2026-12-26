@@ -198,9 +198,10 @@ variants:
 
 - Rust 1.88.0+
 - Rust nightly toolchain (for `rustfmt` and `cargo-udeps`)
-- Docker (for spell-check)
+- Docker (for spell-check and output comparison)
+- Node.js 26 LTS (for output comparison)
 - [wasm-pack](https://github.com/rustwasm/wasm-pack) (for WASM builds)
-- pnpm 12.23.0+ (to run the WASM demo)
+- pnpm 12.23.0+ (to run the WASM demo and to check the comparison scripts)
 
 Optional tools can be installed with:
 

@@ -47,6 +47,9 @@ Docker dev shell (`make docker-dev`).
   `make doc-check`, `make spell-check`, and `make test`
 - `make doc-check` builds the docs with `RUSTDOCFLAGS="-D warnings"`, so a
   broken intra-doc link or invalid HTML in a doc comment fails the build
+- `make compare samples="<dir>..."` converts real WMF files with `master` and
+  the working tree and reports how the SVGs differ; run it for every change
+  that can affect the output (see `scripts/compare/README.md`)
 - `make install-tools` bulk-installs the host tooling
 
 ## Testing
