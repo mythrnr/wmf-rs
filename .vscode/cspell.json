@@ -142,6 +142,7 @@
     "mergepen",
     "mergepennot",
     "metaversion",
+    "mkfifo",
     "monopattern",
     "moveto",
     "multibyte",
@@ -251,6 +252,7 @@
     "userstyle",
     "whiteonblack",
     "wmfc",
+    "xfsz",
     "xorpen"
   ]
 }
