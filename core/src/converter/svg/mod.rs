@@ -50,6 +50,9 @@ pub struct SVGPlayer {
     definitions: Vec<Node>,
     elements: Vec<Node>,
     object_selected: SelectedGraphicsObject,
+    // Not part of the device context: SAVEDC and RESTOREDC leave the object
+    // table alone.
+    object_table: GraphicsObjects,
     current_clip_id: Option<String>,
     // Tracks how many elements have been emitted per WMF record so that
     // `id` attributes stay unique when a single record produces multiple
@@ -58,6 +61,10 @@ pub struct SVGPlayer {
 }
 
 impl SVGPlayer {
+    /// The largest number of saved device contexts that the 16-bit nSavedDC
+    /// field of META_RESTOREDC can tell apart.
+    const MAX_SAVED_CONTEXTS: usize = i16::MAX as usize;
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -91,7 +98,7 @@ impl SVGPlayer {
         self.elements.push(element);
     }
 
-    fn selected_brush(&self) -> &Brush {
+    fn selected_brush(&self) -> &Arc<Brush> {
         &self.object_selected.brush
     }
 
@@ -100,7 +107,7 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        match Fill::from(self.selected_brush()) {
+        match Fill::from(self.selected_brush().as_ref()) {
             Fill::Pattern { pattern } => {
                 let id = self.issue_definition_id();
                 self.definitions.push(pattern.set("id", id.as_str()));
@@ -192,8 +199,7 @@ impl SVGPlayer {
         &mut self,
         brush_index: u16,
     ) -> Result<String, PlayError> {
-        let object =
-            self.context_current.object_table.get(brush_index as usize).clone();
+        let object = self.object_table.get(brush_index as usize).clone();
 
         let GraphicsObject::Brush(brush) = object else {
             return Err(PlayError::InvalidBrush {
@@ -201,7 +207,7 @@ impl SVGPlayer {
             });
         };
 
-        match Fill::from(&brush) {
+        match Fill::from(brush.as_ref()) {
             Fill::Pattern { pattern } => {
                 let id = self.issue_definition_id();
                 self.definitions.push(pattern.set("id", id.as_str()));
@@ -215,12 +221,8 @@ impl SVGPlayer {
     fn get_region_from_object_table(
         &self,
         region_index: u16,
-    ) -> Result<Region, PlayError> {
-        let object = self
-            .context_current
-            .object_table
-            .get(region_index as usize)
-            .clone();
+    ) -> Result<Arc<Region>, PlayError> {
+        let object = self.object_table.get(region_index as usize).clone();
 
         match object {
             GraphicsObject::Region(r) => Ok(r),
@@ -638,7 +640,8 @@ impl crate::converter::Player for SVGPlayer {
             self.context_current.window_ext(right - left, bottom - top);
         }
 
-        self.context_current.create_object_table(header.number_of_objects);
+        self.object_table =
+            GraphicsObjects::new(header.number_of_objects as usize);
 
         Ok(self)
     }
@@ -1029,15 +1032,15 @@ impl crate::converter::Player for SVGPlayer {
         // Draw background rectangle for OPAQUE text mode.
         // Insert the rect before the text so it renders behind.
         if self.context_current.bk_mode == MixMode::OPAQUE {
-            let brush = if matches!(self.selected_brush(), Brush::Null) {
-                Brush::Solid {
+            let brush = if matches!(**self.selected_brush(), Brush::Null) {
+                Arc::new(Brush::Solid {
                     color_ref: self.context_current.text_bk_color.clone(),
-                }
+                })
             } else {
                 self.selected_brush().clone()
             };
 
-            let bg_fill = match Fill::from(&brush) {
+            let bg_fill = match Fill::from(brush.as_ref()) {
                 Fill::Pattern { pattern } => {
                     let id = self.issue_definition_id();
                     self.definitions.push(pattern.set("id", id.as_str()));
@@ -1684,9 +1687,8 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEBRUSHINDIRECT,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Brush(record.create_brush()));
+        self.object_table
+            .push(GraphicsObject::Brush(record.create_brush().into()));
 
         Ok(self)
     }
@@ -1701,9 +1703,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEFONTINDIRECT,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Font(record.font));
+        self.object_table.push(GraphicsObject::Font(record.font));
 
         Ok(self)
     }
@@ -1718,9 +1718,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEPALETTE,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Palette(record.palette));
+        self.object_table.push(GraphicsObject::Palette);
 
         Ok(self)
     }
@@ -1735,9 +1733,8 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEPATTERNBRUSH,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Brush(record.create_brush()));
+        self.object_table
+            .push(GraphicsObject::Brush(record.create_brush().into()));
 
         Ok(self)
     }
@@ -1752,7 +1749,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEPENINDIRECT,
     ) -> Result<Self, PlayError> {
-        self.context_current.object_table.push(GraphicsObject::Pen(record.pen));
+        self.object_table.push(GraphicsObject::Pen(record.pen));
 
         Ok(self)
     }
@@ -1767,9 +1764,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_CREATEREGION,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Region(record.region));
+        self.object_table.push(GraphicsObject::Region(record.region.into()));
 
         Ok(self)
     }
@@ -1784,7 +1779,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_DELETEOBJECT,
     ) -> Result<Self, PlayError> {
-        self.context_current.object_table.delete(record.object_index as usize);
+        self.object_table.delete(record.object_index as usize);
 
         Ok(self)
     }
@@ -1799,9 +1794,8 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_DIBCREATEPATTERNBRUSH,
     ) -> Result<Self, PlayError> {
-        self.context_current
-            .object_table
-            .push(GraphicsObject::Brush(record.create_brush()));
+        self.object_table
+            .push(GraphicsObject::Brush(record.create_brush().into()));
 
         Ok(self)
     }
@@ -1816,8 +1810,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_SELECTCLIPREGION,
     ) -> Result<Self, PlayError> {
-        let object =
-            self.context_current.object_table.get(record.region as usize);
+        let object = self.object_table.get(record.region as usize);
 
         if let GraphicsObject::Region(region) = object {
             let rect = &region.bounding_rectangle;
@@ -1848,8 +1841,7 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_SELECTOBJECT,
     ) -> Result<Self, PlayError> {
-        let object =
-            self.context_current.object_table.get(record.object_index as usize);
+        let object = self.object_table.get(record.object_index as usize);
 
         match object {
             GraphicsObject::Brush(v) => {
@@ -1858,15 +1850,11 @@ impl crate::converter::Player for SVGPlayer {
             GraphicsObject::Font(v) => {
                 self.object_selected.set_font(v.clone());
             }
-            GraphicsObject::Palette(v) => {
-                self.object_selected.set_palette(v.clone());
-            }
             GraphicsObject::Pen(v) => {
                 self.object_selected.set_pen(v.clone());
             }
-            GraphicsObject::Region(v) => {
-                self.object_selected.set_region(v.clone());
-            }
+            // Nothing is drawn with the selected palette or region.
+            GraphicsObject::Palette | GraphicsObject::Region(_) => {}
             GraphicsObject::Null => {
                 return Err(PlayError::UnexpectedGraphicsObject {
                     cause: "Graphics Object is null".to_owned(),
@@ -1883,20 +1871,18 @@ impl crate::converter::Player for SVGPlayer {
         err(level = tracing::Level::ERROR, Display),
     ))]
     fn select_palette(
-        mut self,
+        self,
         record_number: usize,
         record: META_SELECTPALETTE,
     ) -> Result<Self, PlayError> {
-        let object =
-            self.context_current.object_table.get(record.palette as usize);
+        let object = self.object_table.get(record.palette as usize);
 
-        let GraphicsObject::Palette(palette) = object else {
+        // Nothing is drawn with the selected palette.
+        if !matches!(object, GraphicsObject::Palette) {
             return Err(PlayError::UnexpectedGraphicsObject {
                 cause: "Graphics Object is not palette object".to_owned(),
             });
-        };
-
-        self.object_selected.set_palette(palette.clone());
+        }
 
         Ok(self)
     }
@@ -2143,12 +2129,10 @@ impl crate::converter::Player for SVGPlayer {
             core::cmp::Ordering::Equal => None,
         };
 
-        if let Some(idx) = index {
-            // Object Table is not subject to save/restore
-            let object_table = core::mem::replace(
-                &mut self.context_current.object_table,
-                GraphicsObjects::new(0),
-            );
+        if let Some(saved) = index.and_then(|idx| {
+            self.context_stack.truncate(idx + 1);
+            self.context_stack.pop()
+        }) {
             // viewBox tracking values are not subject to save/restore
             // (preserve the visible bounds of already-rendered elements)
             let window_min_x = self.context_current.window.min_x;
@@ -2156,8 +2140,7 @@ impl crate::converter::Player for SVGPlayer {
             let window_max_x = self.context_current.window.x;
             let window_max_y = self.context_current.window.y;
 
-            self.context_current = self.context_stack[idx].clone();
-            self.context_current.object_table = object_table;
+            self.context_current = saved;
             self.context_current.window.min_x =
                 window_min_x.min(self.context_current.window.min_x);
             self.context_current.window.min_y =
@@ -2166,7 +2149,6 @@ impl crate::converter::Player for SVGPlayer {
                 window_max_x.max(self.context_current.window.x);
             self.context_current.window.y =
                 window_max_y.max(self.context_current.window.y);
-            self.context_stack.truncate(idx);
         }
 
         Ok(self)
@@ -2182,6 +2164,15 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: META_SAVEDC,
     ) -> Result<Self, PlayError> {
+        if self.context_stack.len() >= Self::MAX_SAVED_CONTEXTS {
+            return Err(PlayError::InvalidRecord {
+                cause: format!(
+                    "META_SAVEDC exceeds the limit of {} saved device contexts",
+                    Self::MAX_SAVED_CONTEXTS,
+                ),
+            });
+        }
+
         self.context_stack.push(self.context_current.clone());
 
         Ok(self)
