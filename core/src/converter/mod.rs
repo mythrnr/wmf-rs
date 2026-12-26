@@ -44,6 +44,9 @@ impl From<crate::converter::PlayError> for ConvertError {
 ///
 /// When the `svg` feature is enabled, [`convert_to_svg`] is a
 /// shorthand that renders with the built-in SVG player.
+///
+/// The size of a record is limited, but not the number of records. A caller
+/// that streams untrusted data has to limit its total length.
 pub fn convert<B, P>(buffer: B, player: P) -> Result<Vec<u8>, ConvertError>
 where
     B: crate::Read,
@@ -121,6 +124,8 @@ where
                     },
                 });
             };
+
+            let buf = &mut RecordReader::new(buf, record_size);
 
             match record_type {
                 // bitmap record

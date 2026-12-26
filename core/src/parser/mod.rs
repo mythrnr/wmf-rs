@@ -238,8 +238,8 @@ fn read_exact<R: crate::Read>(
     let total = buffer.len();
     buf.read_exact(buffer).map_err(|err| match err {
         embedded_io::ReadExactError::UnexpectedEof => ReadError::new(format!(
-            "expected {total} bytes read, but stream ended early (unexpected \
-             end of stream)"
+            "expected {total} bytes read, but the data ended early \
+             (unexpected end of record or stream)"
         )),
         embedded_io::ReadExactError::Other(inner) => {
             ReadError::new(format!("{inner:?}"))

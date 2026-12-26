@@ -4,6 +4,7 @@ mod escape;
 mod log;
 mod object_table;
 mod output_size;
+mod record_size;
 
 use wmf_core::converter::{ConvertError, PlayError, Player};
 

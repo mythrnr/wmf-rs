@@ -12,6 +12,45 @@ pub use self::{
 };
 
 // ---------------------------------------------------------------------------
+// RecordReader: keeps a record parser within its record
+// ---------------------------------------------------------------------------
+
+/// Ends where the record ends.
+///
+/// The parsers compare what they have read with the size of the record only
+/// after they have read it. Counts inside a record can claim gigabytes, which
+/// a reader over a stream might deliver.
+pub(crate) struct RecordReader<'a, R> {
+    buf: &'a mut R,
+    remaining: usize,
+}
+
+impl<'a, R> RecordReader<'a, R> {
+    /// Provides what is left of the record of `record_size`.
+    pub(crate) fn new(buf: &'a mut R, record_size: RecordSize) -> Self {
+        Self { buf, remaining: record_size.remaining_bytes() }
+    }
+}
+
+impl<R: crate::Read> embedded_io::ErrorType for RecordReader<'_, R> {
+    type Error = R::Error;
+}
+
+impl<R: crate::Read> crate::Read for RecordReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        let len = buf.len().min(self.remaining);
+        if len == 0 {
+            return Ok(0);
+        }
+
+        let read = self.buf.read(&mut buf[..len])?;
+        self.remaining = self.remaining.saturating_sub(read);
+
+        Ok(read)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // RecordSize: the central record-frame primitive
 // ---------------------------------------------------------------------------
 
