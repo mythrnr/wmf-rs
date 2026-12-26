@@ -147,9 +147,11 @@ impl META_DIBBITBLT {
 
         let record = if bitmap_specified {
             let target = read_with(buf, &mut record_size, |b| {
+                // The record has no ColorUsage field: its color table always
+                // contains RGB values.
                 crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
                     b,
-                    crate::parser::ColorUsage::DIB_PAL_INDICES,
+                    crate::parser::ColorUsage::DIB_RGB_COLORS,
                 )
             })?;
 
