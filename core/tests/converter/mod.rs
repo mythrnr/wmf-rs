@@ -1,4 +1,5 @@
 mod bitmap;
+mod brush;
 mod object_table;
 
 use wmf_core::converter::{ConvertError, PlayError, Player};
@@ -51,9 +52,92 @@ fn wmf_binary(records: &[Vec<u8>]) -> Vec<u8> {
     data
 }
 
+const META_CREATEBRUSHINDIRECT: u16 = 0x02FC;
+const META_CREATEREGION: u16 = 0x06FF;
+const META_DELETEOBJECT: u16 = 0x01F0;
+const META_DIBCREATEPATTERNBRUSH: u16 = 0x0142;
 const META_EOF: u16 = 0x0000;
-const META_SETWINDOWEXT: u16 = 0x020C;
 const META_RECTANGLE: u16 = 0x041B;
+const META_SELECTOBJECT: u16 = 0x012D;
+const META_SETWINDOWEXT: u16 = 0x020C;
+
+const BLUE: [i16; 2] = [0x0000, 0x00FF];
+const GREEN: [i16; 2] = [0x7F00, 0x0000];
+const RED: [i16; 2] = [0x00FF, 0x0000];
+
+fn create_brush(color: [i16; 2]) -> Vec<u8> {
+    // BrushStyle BS_SOLID, ColorRef, BrushHatch
+    record(META_CREATEBRUSHINDIRECT, &[0, color[0], color[1], 0])
+}
+
+/// A pattern brush whose 24-bit bitmap has `rows` rows of 1000 bytes,
+/// all of them `value`.
+fn create_pattern_brush(rows: u16, value: u8) -> Vec<u8> {
+    let mut params = Vec::new();
+    params.extend(3_u16.to_le_bytes()); // BS_PATTERN
+    params.extend(0_u16.to_le_bytes()); // DIB_RGB_COLORS
+    params.extend(12_u32.to_le_bytes()); // BitmapCoreHeader
+    params.extend(333_u16.to_le_bytes()); // Width
+    params.extend(rows.to_le_bytes()); // Height
+    params.extend(1_u16.to_le_bytes()); // Planes
+    params.extend(24_u16.to_le_bytes()); // BitCount
+    params.resize(params.len() + 1000 * usize::from(rows), value);
+
+    record_from_bytes(META_DIBCREATEPATTERNBRUSH, &params)
+}
+
+/// A region that consists of one scan with `lines` scanlines.
+fn create_region(lines: u16) -> Vec<u8> {
+    let count = (lines * 2).to_le_bytes();
+    let mut params = Vec::new();
+    params.extend([0; 2]); // nextInChain
+    params.extend(6_i16.to_le_bytes()); // ObjectType
+    params.extend([0; 4]); // ObjectCount
+    params.extend([0; 2]); // RegionSize
+    params.extend(1_i16.to_le_bytes()); // ScanCount
+    params.extend(lines.to_le_bytes()); // maxScan
+    params.extend([0; 8]); // BoundingRectangle
+    params.extend(count);
+    params.extend([0; 4]); // Top, Bottom
+    params.resize(params.len() + 4 * usize::from(lines), 0);
+    params.extend(count);
+
+    record_from_bytes(META_CREATEREGION, &params)
+}
+
+fn delete(index: i16) -> Vec<u8> {
+    record(META_DELETEOBJECT, &[index])
+}
+
+fn draw() -> Vec<u8> {
+    record(META_RECTANGLE, &[10, 10, 0, 0])
+}
+
+fn select(index: i16) -> Vec<u8> {
+    record(META_SELECTOBJECT, &[index])
+}
+
+fn wmf(number_of_objects: u16, records: &[Vec<u8>]) -> Vec<u8> {
+    let mut data = wmf_binary(records);
+    data[10..12].copy_from_slice(&number_of_objects.to_le_bytes());
+    data.extend(record(META_EOF, &[]));
+    data
+}
+
+/// Returns the value of `attribute` of every rectangle in the document.
+fn rect_attributes(svg: &[u8], attribute: &str) -> Vec<String> {
+    let svg = core::str::from_utf8(svg).expect("SVG output is not UTF-8");
+    let start = format!(" {attribute}=\"");
+
+    svg.split("<rect")
+        .skip(1)
+        .map(|rect| {
+            let (_, rest) = rect.split_once(&start).expect("no attribute");
+            let (value, _) = rest.split_once('"').expect("unterminated");
+            value.to_owned()
+        })
+        .collect()
+}
 
 #[test]
 fn convert_to_svg_renders_records() {

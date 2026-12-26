@@ -80,7 +80,7 @@ mod imports {
         boxed::Box,
         collections::{BTreeMap, BTreeSet, VecDeque},
         string::{String, ToString},
-        sync::Arc,
+        sync::{Arc, Weak},
         vec::Vec,
     };
 }

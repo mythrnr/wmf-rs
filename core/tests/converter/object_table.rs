@@ -1,102 +1,25 @@
-const META_CREATEBRUSHINDIRECT: u16 = 0x02FC;
-const META_CREATEREGION: u16 = 0x06FF;
-const META_DELETEOBJECT: u16 = 0x01F0;
-const META_DIBCREATEPATTERNBRUSH: u16 = 0x0142;
+use super::{
+    BLUE, GREEN, RED, create_brush, create_pattern_brush, create_region,
+    delete, draw, record, rect_attributes, select, wmf,
+};
+
 const META_RESTOREDC: u16 = 0x0127;
 const META_SAVEDC: u16 = 0x001E;
-const META_SELECTOBJECT: u16 = 0x012D;
 const META_SETPOLYFILLMODE: u16 = 0x0106;
 
 const ALTERNATE: i16 = 1;
 const WINDING: i16 = 2;
 
-const BLUE: [i16; 2] = [0x0000, 0x00FF];
-const GREEN: [i16; 2] = [0x7F00, 0x0000];
-const RED: [i16; 2] = [0x00FF, 0x0000];
-
-fn create_brush(color: [i16; 2]) -> Vec<u8> {
-    // BrushStyle BS_SOLID, ColorRef, BrushHatch
-    super::record(META_CREATEBRUSHINDIRECT, &[0, color[0], color[1], 0])
-}
-
-/// A pattern brush whose 24-bit bitmap has `rows` rows of 1000 bytes.
-fn create_pattern_brush(rows: u16) -> Vec<u8> {
-    let mut params = Vec::new();
-    params.extend(3_u16.to_le_bytes()); // BS_PATTERN
-    params.extend(0_u16.to_le_bytes()); // DIB_RGB_COLORS
-    params.extend(12_u32.to_le_bytes()); // BitmapCoreHeader
-    params.extend(333_u16.to_le_bytes()); // Width
-    params.extend(rows.to_le_bytes()); // Height
-    params.extend(1_u16.to_le_bytes()); // Planes
-    params.extend(24_u16.to_le_bytes()); // BitCount
-    params.resize(params.len() + 1000 * usize::from(rows), 0);
-
-    super::record_from_bytes(META_DIBCREATEPATTERNBRUSH, &params)
-}
-
-/// A region that consists of one scan with `lines` scanlines.
-fn create_region(lines: u16) -> Vec<u8> {
-    let count = (lines * 2).to_le_bytes();
-    let mut params = Vec::new();
-    params.extend([0; 2]); // nextInChain
-    params.extend(6_i16.to_le_bytes()); // ObjectType
-    params.extend([0; 4]); // ObjectCount
-    params.extend([0; 2]); // RegionSize
-    params.extend(1_i16.to_le_bytes()); // ScanCount
-    params.extend(lines.to_le_bytes()); // maxScan
-    params.extend([0; 8]); // BoundingRectangle
-    params.extend(count);
-    params.extend([0; 4]); // Top, Bottom
-    params.resize(params.len() + 4 * usize::from(lines), 0);
-    params.extend(count);
-
-    super::record_from_bytes(META_CREATEREGION, &params)
-}
-
-fn delete(index: i16) -> Vec<u8> {
-    super::record(META_DELETEOBJECT, &[index])
-}
-
-fn draw() -> Vec<u8> {
-    super::record(super::META_RECTANGLE, &[10, 10, 0, 0])
-}
-
 fn restore(saved_dc: i16) -> Vec<u8> {
-    super::record(META_RESTOREDC, &[saved_dc])
+    record(META_RESTOREDC, &[saved_dc])
 }
 
 fn save() -> Vec<u8> {
-    super::record(META_SAVEDC, &[])
-}
-
-fn select(index: i16) -> Vec<u8> {
-    super::record(META_SELECTOBJECT, &[index])
+    record(META_SAVEDC, &[])
 }
 
 fn set_poly_fill_mode(mode: i16) -> Vec<u8> {
-    super::record(META_SETPOLYFILLMODE, &[mode])
-}
-
-fn wmf(number_of_objects: u16, records: &[Vec<u8>]) -> Vec<u8> {
-    let mut data = super::wmf_binary(records);
-    data[10..12].copy_from_slice(&number_of_objects.to_le_bytes());
-    data.extend(super::record(super::META_EOF, &[]));
-    data
-}
-
-/// Returns the value of `attribute` of every rectangle in the document.
-fn rect_attributes(svg: &[u8], attribute: &str) -> Vec<String> {
-    let svg = core::str::from_utf8(svg).expect("SVG output is not UTF-8");
-    let start = format!(" {attribute}=\"");
-
-    svg.split("<rect")
-        .skip(1)
-        .map(|rect| {
-            let (_, rest) = rect.split_once(&start).expect("no attribute");
-            let (value, _) = rest.split_once('"').expect("unterminated");
-            value.to_owned()
-        })
-        .collect()
+    record(META_SETPOLYFILLMODE, &[mode])
 }
 
 #[test]
@@ -364,7 +287,7 @@ fn small_records_do_not_copy_objects() {
         TestCase {
             desc: "SELECTOBJECT of a pattern brush",
             number_of_objects: 1,
-            setup: vec![create_pattern_brush(100)],
+            setup: vec![create_pattern_brush(100, 0)],
             repeated: vec![select(0)],
         },
         TestCase {

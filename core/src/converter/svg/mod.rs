@@ -1,3 +1,4 @@
+mod definitions;
 mod device_context;
 mod node;
 mod ternary_raster_operator;
@@ -8,13 +9,11 @@ use crate::{
         ConvertError, GraphicsObject, GraphicsObjects, PlayError,
         SelectedGraphicsObject,
         svg::{
+            definitions::Definitions,
             device_context::DeviceContext,
             node::{Data, Node},
             ternary_raster_operator::TernaryRasterOperator,
-            util::{
-                Fill, Stroke, as_point_string, css_color_from_color_ref,
-                url_string,
-            },
+            util::{Stroke, as_point_string, css_color_from_color_ref},
         },
     },
     imports::*,
@@ -47,7 +46,7 @@ where
 pub struct SVGPlayer {
     context_stack: Vec<DeviceContext>,
     context_current: DeviceContext,
-    definitions: Vec<Node>,
+    definitions: Definitions,
     elements: Vec<Node>,
     object_selected: SelectedGraphicsObject,
     // Not part of the device context: SAVEDC and RESTOREDC leave the object
@@ -67,11 +66,6 @@ impl SVGPlayer {
 
     pub fn new() -> Self {
         Self::default()
-    }
-
-    #[inline]
-    fn issue_definition_id(&self) -> String {
-        format!("defs{}", self.definitions.len())
     }
 
     #[inline]
@@ -107,14 +101,7 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        match Fill::from(self.selected_brush().as_ref()) {
-            Fill::Pattern { pattern } => {
-                let id = self.issue_definition_id();
-                self.definitions.push(pattern.set("id", id.as_str()));
-                url_string(format!("#{id}").as_str())
-            }
-            Fill::Value { value } => value,
-        }
+        self.definitions.fill(&self.object_selected.brush)
     }
 
     fn run_raster_operator(
@@ -199,7 +186,7 @@ impl SVGPlayer {
         &mut self,
         brush_index: u16,
     ) -> Result<String, PlayError> {
-        let object = self.object_table.get(brush_index as usize).clone();
+        let object = self.object_table.get(brush_index as usize);
 
         let GraphicsObject::Brush(brush) = object else {
             return Err(PlayError::InvalidBrush {
@@ -207,14 +194,7 @@ impl SVGPlayer {
             });
         };
 
-        match Fill::from(brush.as_ref()) {
-            Fill::Pattern { pattern } => {
-                let id = self.issue_definition_id();
-                self.definitions.push(pattern.set("id", id.as_str()));
-                Ok(url_string(format!("#{id}").as_str()))
-            }
-            Fill::Value { value } => Ok(value),
-        }
+        Ok(self.definitions.fill(brush))
     }
 
     /// Look up a Region from the object table by index.
@@ -243,6 +223,7 @@ impl crate::converter::Player for SVGPlayer {
     ))]
     fn generate(self) -> Result<Vec<u8>, PlayError> {
         let Self { context_current, definitions, elements, .. } = self;
+        let definitions = definitions.into_nodes();
 
         let (x, y, width, height) = context_current.window.as_view_box();
         let mut document = Node::new("svg")
@@ -1032,21 +1013,10 @@ impl crate::converter::Player for SVGPlayer {
         // Draw background rectangle for OPAQUE text mode.
         // Insert the rect before the text so it renders behind.
         if self.context_current.bk_mode == MixMode::OPAQUE {
-            let brush = if matches!(**self.selected_brush(), Brush::Null) {
-                Arc::new(Brush::Solid {
-                    color_ref: self.context_current.text_bk_color.clone(),
-                })
+            let bg_fill = if matches!(**self.selected_brush(), Brush::Null) {
+                css_color_from_color_ref(&self.context_current.text_bk_color)
             } else {
-                self.selected_brush().clone()
-            };
-
-            let bg_fill = match Fill::from(brush.as_ref()) {
-                Fill::Pattern { pattern } => {
-                    let id = self.issue_definition_id();
-                    self.definitions.push(pattern.set("id", id.as_str()));
-                    url_string(format!("#{id}").as_str())
-                }
-                Fill::Value { value } => value,
+                self.resolve_fill()
             };
 
             // Estimate text bounding box from font metrics

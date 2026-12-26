@@ -1,5 +1,5 @@
 use crate::converter::{
-    svg::{Fill, node::Node, util::url_string},
+    svg::{definitions::Definitions, node::Node, util::url_string},
     *,
 };
 
@@ -67,7 +67,7 @@ impl TernaryRasterOperator {
 
     pub fn run(
         self,
-        definitions: &mut Vec<Node>,
+        definitions: &mut Definitions,
     ) -> Result<Option<Node>, TernaryRasterOperationError> {
         if self.operation.use_selected_brush() && self.brush.is_none() {
             return Err(TernaryRasterOperationError::NoBrush {
@@ -198,7 +198,7 @@ impl TernaryRasterOperator {
     }
 
     /// Render the source bitmap with color inversion
-    fn source_image_inverted(self, definitions: &mut Vec<Node>) -> Node {
+    fn source_image_inverted(self, definitions: &mut Definitions) -> Node {
         let filter_id = Self::create_invert_filter(definitions);
         let bitmap = self.source.unwrap().into_bitmap();
 
@@ -229,7 +229,7 @@ impl TernaryRasterOperator {
     /// (P & S) where both source and pattern interact.
     fn source_with_pattern(
         self,
-        definitions: &mut Vec<Node>,
+        definitions: &mut Definitions,
         blend_mode: &str,
     ) -> Node {
         let pattern = self.pattern_rect(definitions);
@@ -256,7 +256,7 @@ impl TernaryRasterOperator {
     /// PATPAINT (P | ~S | D).
     fn inverted_source_with_pattern(
         self,
-        definitions: &mut Vec<Node>,
+        definitions: &mut Definitions,
         blend_mode: &str,
     ) -> Node {
         let filter_id = Self::create_invert_filter(definitions);
@@ -277,26 +277,19 @@ impl TernaryRasterOperator {
     }
 
     /// Generate a rectangle filled with the pattern brush
-    fn pattern_rect(&self, definitions: &mut Vec<Node>) -> Node {
-        let fill = match Fill::from(self.brush.as_deref().unwrap()) {
-            Fill::Pattern { pattern } => {
-                let id = Self::issue_id(definitions);
-                definitions.push(pattern.set("id", id.as_str()));
-                url_string(format!("#{id}").as_str())
-            }
-            Fill::Value { value } => value,
-        };
+    fn pattern_rect(&self, definitions: &mut Definitions) -> Node {
+        let fill = definitions.fill(self.brush.as_ref().unwrap());
 
         Node::new("rect")
             .set("x", self.x)
             .set("y", self.y)
             .set("width", self.width)
             .set("height", self.height)
-            .set("fill", fill.as_str())
+            .set("fill", fill)
     }
 
     /// Add a color-inversion SVG filter to definitions and return its ID
-    fn create_invert_filter(definitions: &mut Vec<Node>) -> String {
+    fn create_invert_filter(definitions: &mut Definitions) -> String {
         let id = format!("rop_inv{}", definitions.len());
         let filter = Node::new("filter").set("id", id.as_str()).add(
             Node::new("feComponentTransfer")
@@ -319,10 +312,5 @@ impl TernaryRasterOperator {
 
         definitions.push(filter);
         id
-    }
-
-    #[inline]
-    fn issue_id(definitions: &[Node]) -> String {
-        format!("rop_pat{}", definitions.len())
     }
 }
