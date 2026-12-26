@@ -31,6 +31,79 @@ fn run(directory: &std::path::Path, args: &[&str]) -> bool {
         .success()
 }
 
+/// Whoever prepares a directory can also link the default name to a file of
+/// the same file system without a symbolic link.
+#[test]
+fn hard_link_is_written_through_only_if_named() {
+    struct TestCase {
+        desc: &'static str,
+        args: &'static [&'static str],
+        link: &'static str,
+        written_through: bool,
+    }
+
+    let cases = [
+        TestCase {
+            desc: "Default output",
+            args: &["-i", "valid.wmf"],
+            link: DEFAULT_OUTPUT,
+            written_through: false,
+        },
+        TestCase {
+            desc: "Given output",
+            args: &["-i", "valid.wmf", "-o", "link.svg"],
+            link: "link.svg",
+            written_through: true,
+        },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let directory = create_directory(&format!("hard_link_{i}"));
+        let target = directory.join("target");
+        let link = directory.join(case.link);
+        std::fs::write(&target, PREVIOUS_CONTENT).unwrap();
+        std::fs::hard_link(&target, &link).unwrap();
+
+        assert!(run(&directory, case.args), "case {i}: {}", case.desc);
+        assert!(
+            std::fs::read_to_string(&link).unwrap().starts_with("<svg "),
+            "case {i}: {}: output",
+            case.desc,
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap() != PREVIOUS_CONTENT,
+            case.written_through,
+            "case {i}: {}: target was overwritten",
+            case.desc,
+        );
+    }
+}
+
+/// Nothing but the output is left behind, whether it can be written or not.
+#[test]
+fn no_temporary_file_is_left() {
+    for is_writable in [true, false] {
+        let directory = create_directory(&format!("temporary_{is_writable}"));
+        if !is_writable {
+            // No file can take the place of a directory.
+            std::fs::create_dir(directory.join(DEFAULT_OUTPUT)).unwrap();
+        }
+
+        assert_eq!(run(&directory, &["-i", "valid.wmf"]), is_writable);
+
+        let names: std::collections::BTreeSet<_> =
+            std::fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+        assert_eq!(
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["broken.wmf", DEFAULT_OUTPUT, "valid.wmf"],
+            "output is writable: {is_writable}",
+        );
+    }
+}
+
 #[test]
 fn output_is_written_on_success_only() {
     struct TestCase {
