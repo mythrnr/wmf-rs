@@ -24,9 +24,12 @@ pub struct Document {
     /// brush, without keeping the bitmap.
     fills: BTreeMap<usize, (Weak<Brush>, String)>,
     max_bytes: usize,
+    max_repeated_scans: usize,
     /// The outlines of the regions, by address like `fills`. An outline has
     /// converted coordinates, so it belongs to the mapping it was made with.
     outlines: BTreeMap<usize, (Weak<Region>, Window, String)>,
+    /// The scans and scanlines of all outlines that were made anew.
+    repeated_scans: usize,
 }
 
 impl Default for Document {
@@ -37,7 +40,9 @@ impl Default for Document {
             elements: String::new(),
             fills: BTreeMap::new(),
             max_bytes: Self::MAX_BYTES,
+            max_repeated_scans: Self::MAX_REPEATED_SCANS,
             outlines: BTreeMap::new(),
+            repeated_scans: 0,
         }
     }
 }
@@ -46,6 +51,10 @@ impl Document {
     /// Records of a few bytes can repeat large output, so without a limit a
     /// small file could use up all memory.
     const MAX_BYTES: usize = 256 * 1024 * 1024;
+    /// The size of the document does not bound the work for outlines, because
+    /// a scan without scanlines writes nothing. A scanline writes up to 66
+    /// bytes, so this allows up to 66 MB of repeated outlines.
+    const MAX_REPEATED_SCANS: usize = 1_000_000;
 
     /// Fails if the document has become larger than allowed.
     pub fn check_size(&self) -> Result<(), PlayError> {
@@ -64,6 +73,35 @@ impl Document {
             cause: format!(
                 "the SVG exceeds the limit of {} bytes",
                 self.max_bytes
+            ),
+        })
+    }
+
+    /// Fails if outlines have been made anew for too many scans, counting the
+    /// one of `region` that is about to be made.
+    ///
+    /// The first outline of a region is free: its size is bounded by the bytes
+    /// that the region takes in the file.
+    pub fn count_outline(
+        &mut self,
+        region: &Arc<Region>,
+    ) -> Result<(), PlayError> {
+        if !self.outlines.contains_key(&Arc::as_ptr(region).addr()) {
+            return Ok(());
+        }
+
+        let scans: usize =
+            region.a_scans.iter().map(|scan| 1 + scan.scan_lines.len()).sum();
+        self.repeated_scans = self.repeated_scans.saturating_add(scans);
+
+        if self.repeated_scans <= self.max_repeated_scans {
+            return Ok(());
+        }
+
+        Err(PlayError::FailedGenerate {
+            cause: format!(
+                "the outlines of regions were repeated for more than {} scans",
+                self.max_repeated_scans
             ),
         })
     }
@@ -175,6 +213,110 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::{Rect, Scan, ScanLine};
+
+    /// A region with one scan for each item, which is its number of scanlines.
+    fn region(scans: &[usize]) -> Arc<Region> {
+        let a_scans = scans
+            .iter()
+            .map(|&lines| Scan {
+                count: 0,
+                top: 0,
+                bottom: 0,
+                scan_lines: vec![ScanLine { left: 0, right: 0 }; lines],
+                count2: 0,
+            })
+            .collect();
+
+        Arc::new(Region {
+            next_in_chain: 0,
+            object_type: 6,
+            object_count: 0,
+            size: 0,
+            scan_count: 0,
+            max_scan: 0,
+            bounding_rectangle: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            a_scans,
+        })
+    }
+
+    #[test]
+    fn repeated_outlines_are_limited() {
+        struct TestCase {
+            desc: &'static str,
+            /// The scans of each region.
+            regions: Vec<Vec<usize>>,
+            /// How often the outline of each region is made.
+            outlines: usize,
+            fits: bool,
+        }
+
+        const MAX_REPEATED_SCANS: usize = 10;
+
+        let cases = [
+            TestCase {
+                desc: "First outline of a large region",
+                regions: vec![vec![100]],
+                outlines: 1,
+                fits: true,
+            },
+            TestCase {
+                desc: "First outlines of many regions",
+                regions: vec![vec![4]; 100],
+                outlines: 1,
+                fits: true,
+            },
+            TestCase {
+                desc: "Exactly at the limit",
+                regions: vec![vec![4]],
+                outlines: 3,
+                fits: true,
+            },
+            TestCase {
+                desc: "Too many scanlines",
+                regions: vec![vec![10]],
+                outlines: 2,
+                fits: false,
+            },
+            TestCase {
+                desc: "Too many scans without scanlines",
+                regions: vec![vec![0; 11]],
+                outlines: 2,
+                fits: false,
+            },
+            TestCase {
+                desc: "Too many scans in several regions together",
+                regions: vec![vec![4]; 3],
+                outlines: 2,
+                fits: false,
+            },
+            TestCase {
+                desc: "Region without scans",
+                regions: vec![vec![]],
+                outlines: 100,
+                fits: true,
+            },
+        ];
+
+        for (i, case) in cases.iter().enumerate() {
+            let mut document = Document {
+                max_repeated_scans: MAX_REPEATED_SCANS,
+                ..Document::default()
+            };
+            let regions: Vec<_> =
+                case.regions.iter().map(|scans| region(scans)).collect();
+            let mut result = Ok(());
+
+            for _ in 0..case.outlines {
+                for region in &regions {
+                    result = result.and(document.count_outline(region));
+                    document.define_outline(region, Window::new(), Data::new());
+                }
+            }
+
+            assert_eq!(result.is_ok(), case.fits, "case {i}: {}", case.desc);
+        }
+    }
 
     #[test]
     fn size_is_limited() {

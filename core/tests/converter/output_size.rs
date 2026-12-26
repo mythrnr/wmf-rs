@@ -1,13 +1,26 @@
 use super::{
-    RED, create_brush, create_region, delete, record, record_from_bytes,
-    select, wmf,
+    META_CREATEREGION, RED, create_brush, create_region, delete, record,
+    record_from_bytes, select, wmf,
 };
 
 const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
 const META_PAINTREGION: u16 = 0x012B;
+const META_SCALEWINDOWEXT: u16 = 0x0410;
 const META_SETDIBTODEV: u16 = 0x0D33;
 const META_SETWINDOWORG: u16 = 0x020B;
+
+/// A region that consists of `scans` scans without any scanline.
+fn create_region_of_empty_scans(scans: i16) -> Vec<u8> {
+    // nextInChain, ObjectType, ObjectCount, RegionSize
+    let mut params = vec![0, 6, 0, 0, 0];
+    params.extend([scans, 0]); // ScanCount, maxScan
+    params.extend([0; 4]); // BoundingRectangle
+    // Count, Top, Bottom, Count2
+    params.extend([0; 4].repeat(scans.unsigned_abs().into()));
+
+    record(META_CREATEREGION, &params)
+}
 
 /// Text of `length` characters that are positioned one by one.
 fn spaced_text(length: u16) -> Vec<u8> {
@@ -141,6 +154,79 @@ fn region_outline_is_not_reused_for_other_coordinates() {
             "case {i}: {}",
             case.desc,
         );
+    }
+}
+
+/// Records of a few bytes can demand the outline of a large region for yet
+/// another mapping, so that is not done without a limit.
+#[test]
+fn repeated_region_outlines_are_limited() {
+    struct TestCase {
+        desc: &'static str,
+        records: Vec<Vec<u8>>,
+        converts: bool,
+    }
+
+    const REPETITIONS: usize = 1000;
+
+    let paint = || record(META_PAINTREGION, &[0]);
+    let move_origin = |x: i16| record(META_SETWINDOWORG, &[0, x]);
+    let alternate_origin = |repetitions: usize| {
+        let step = vec![move_origin(0), paint(), move_origin(1), paint()];
+        [vec![create_region(5000)], vec![step; repetitions / 2].concat()]
+            .concat()
+    };
+    // A scale that is not a number never equals itself.
+    let lose_scale = || {
+        let grow = record(META_SCALEWINDOWEXT, &[1, 1, 1, i16::MAX]);
+        let clear = record(META_SCALEWINDOWEXT, &[1, 1, 1, 0]);
+        [vec![grow; 10], vec![clear]].concat()
+    };
+
+    let cases = [
+        TestCase {
+            desc: "One mapping",
+            records: [vec![create_region(5000)], vec![paint(); REPETITIONS]]
+                .concat(),
+            converts: true,
+        },
+        TestCase {
+            desc: "A few mappings",
+            records: alternate_origin(10),
+            converts: true,
+        },
+        TestCase {
+            desc: "Many mappings",
+            records: alternate_origin(REPETITIONS),
+            converts: false,
+        },
+        TestCase {
+            desc: "Scans without scanlines and a scale that is not a number",
+            records: [
+                vec![create_region_of_empty_scans(5000)],
+                lose_scale(),
+                vec![paint(); REPETITIONS],
+            ]
+            .concat(),
+            converts: false,
+        },
+    ];
+
+    for (i, case) in cases.iter().enumerate() {
+        let data = wmf(1, &case.records);
+        let result = wmf_core::converter::convert_to_svg(data.as_slice());
+
+        match result {
+            Ok(_) => assert!(case.converts, "case {i}: {}", case.desc),
+            Err(err) => {
+                assert!(!case.converts, "case {i}: {}: {err}", case.desc);
+                assert!(
+                    err.to_string().contains("outlines of regions"),
+                    "case {i}: {}: unexpected error: {err}",
+                    case.desc,
+                );
+            }
+        }
     }
 }
 
