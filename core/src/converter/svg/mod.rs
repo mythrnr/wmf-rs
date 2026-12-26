@@ -164,6 +164,7 @@ impl SVGPlayer {
             return Ok(reference);
         }
 
+        self.document.count_outline(region)?;
         let outline = self.region_to_path(region)?;
         Ok(self.document.define_outline(region, mapping, outline))
     }
