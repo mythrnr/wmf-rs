@@ -1,3 +1,5 @@
+mod bitmap;
+
 use wmf_core::converter::{ConvertError, PlayError, Player};
 
 /// Builds a minimal `META_HEADER` (memory metafile, version 3) so each
@@ -18,14 +20,22 @@ fn wmf_header() -> Vec<u8> {
 /// Encodes a record as `RecordSize` + `RecordFunction` + params, with
 /// the size derived from the parameter count so cases stay consistent.
 fn record(function: u16, params: &[i16]) -> Vec<u8> {
-    let words = 3 + u32::try_from(params.len()).expect("too many params");
+    let bytes: Vec<u8> =
+        params.iter().flat_map(|param| param.to_le_bytes()).collect();
+
+    record_from_bytes(function, &bytes)
+}
+
+/// Like `record`, for payloads that are not made of 16-bit values. An odd
+/// number of bytes is padded, because the record size is counted in words.
+fn record_from_bytes(function: u16, params: &[u8]) -> Vec<u8> {
+    let words =
+        3 + u32::try_from(params.len().div_ceil(2)).expect("too many params");
     let mut data = Vec::new();
     data.extend_from_slice(&words.to_le_bytes());
     data.extend_from_slice(&function.to_le_bytes());
-
-    for param in params {
-        data.extend_from_slice(&param.to_le_bytes());
-    }
+    data.extend_from_slice(params);
+    data.resize(data.len().next_multiple_of(2), 0);
 
     data
 }

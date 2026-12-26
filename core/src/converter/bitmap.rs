@@ -174,9 +174,16 @@ impl From<DeviceIndependentBitmap> for Bitmap {
             }
         }
 
+        // Only compressed bitmaps still have a color table here.
+        if let Colors::RGBQuad(values) = dib.colors {
+            for v in values {
+                info_header.extend([v.red, v.green, v.blue, v.reserved]);
+            }
+        }
+
         let data = dib.bitmap_buffer.a_data;
 
-        // BMP file header (14 bytes) + info header + pixel data
+        // BMP file header (14 bytes) + info header with colors + pixel data
         let bmp_file_header_size: u32 = 14;
         let info_header_len =
             u32::try_from(info_header.len()).expect("should be as u32");
@@ -299,7 +306,8 @@ impl DeviceIndependentBitmap {
             self.colors,
             crate::parser::Colors::Null
                 | crate::parser::Colors::PaletteIndices(_)
-        ) {
+        ) || self.dib_header_info.is_compressed()
+        {
             return self;
         }
 
@@ -316,20 +324,24 @@ impl DeviceIndependentBitmap {
         };
 
         let new_bit_count = crate::parser::BitCount::BI_BITCOUNT_5;
-        let new_line_bits = dib_header_info.width() * (new_bit_count as usize);
-        let new_line_bytes = new_line_bits.div_ceil(32) * 4;
-        let new_line_padding = new_line_bytes
-            - dib_header_info.width() * (new_bit_count as usize / 8);
+        // With 3 bytes per pixel, the padding up to a multiple of 4 bytes is
+        // the width modulo 4. Unlike the row size, this cannot overflow.
+        let new_line_padding = dib_header_info.width() % 4;
 
-        let line_bits = dib_header_info.width() * (bit_count as usize);
-        let line_bytes = line_bits.div_ceil(32) * 4;
-        let mut position = 0;
+        // Where usize has 32 bits, the row size can overflow. The saturated
+        // value is longer than any record, so no row is found then.
+        let line_bits =
+            dib_header_info.width().saturating_mul(bit_count as usize);
+        // `chunks_exact` panics for 0, which an empty row would result in.
+        let line_bytes = (line_bits.div_ceil(32) * 4).max(4);
         let mut new_data = vec![];
 
-        for _ in 0..dib_header_info.height() {
-            let mut reader = BitReader::new(
-                &bitmap_buffer.a_data[position..(position + line_bytes)],
-            );
+        for line in bitmap_buffer
+            .a_data
+            .chunks_exact(line_bytes)
+            .take(dib_header_info.height())
+        {
+            let mut reader = BitReader::new(line);
 
             for _ in 0..dib_header_info.width() {
                 let Some(idx) = reader.read_bits(bit_count as u8) else {
@@ -349,8 +361,7 @@ impl DeviceIndependentBitmap {
                 new_data.extend(rgb);
             }
 
-            new_data.extend(vec![0; new_line_padding]);
-            position += line_bytes;
+            new_data.extend(core::iter::repeat_n(0, new_line_padding));
         }
 
         Self {
@@ -422,5 +433,94 @@ impl<'a> BitReader<'a> {
         }
 
         Some(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fields of a DIB are public, so its buffer does not have to match
+    /// the header, although the parser never produces such a value.
+    #[test]
+    fn expand_color_palette_stops_at_the_end_of_the_buffer() {
+        struct TestCase {
+            desc: &'static str,
+            width: i32,
+            height: i32,
+            a_data: Vec<u8>,
+            expected: Vec<u8>,
+        }
+
+        let row = [7, 8, 9, 7, 8, 9, 0, 0];
+        let cases = [
+            TestCase {
+                desc: "Second row is missing",
+                width: 2,
+                height: 2,
+                a_data: vec![0; 4],
+                expected: row.to_vec(),
+            },
+            TestCase {
+                desc: "Second row is incomplete",
+                width: 2,
+                height: 2,
+                a_data: vec![0; 7],
+                expected: row.to_vec(),
+            },
+            TestCase {
+                desc: "More rows than the height",
+                width: 2,
+                height: -1,
+                a_data: vec![0; 12],
+                expected: row.to_vec(),
+            },
+            TestCase {
+                desc: "Empty buffer",
+                width: i32::MAX,
+                height: i32::MAX,
+                a_data: vec![],
+                expected: vec![],
+            },
+            TestCase {
+                desc: "Empty rows",
+                width: 0,
+                height: 1,
+                a_data: vec![],
+                expected: vec![],
+            },
+        ];
+
+        for (i, case) in cases.into_iter().enumerate() {
+            let dib = DeviceIndependentBitmap {
+                dib_header_info: BitmapInfoHeader::Info(BitmapInfoHeaderInfo {
+                    header_size: 40,
+                    width: case.width,
+                    height: case.height,
+                    planes: 1,
+                    bit_count: BitCount::BI_BITCOUNT_3,
+                    compression: Compression::BI_RGB,
+                    image_size: 0,
+                    x_pels_per_meter: 0,
+                    y_pels_per_meter: 0,
+                    color_used: 1,
+                    color_important: 0,
+                }),
+                colors: Colors::RGBQuad(vec![RGBQuad {
+                    red: 7,
+                    green: 8,
+                    blue: 9,
+                    reserved: 0,
+                }]),
+                bitmap_buffer: BitmapBuffer { a_data: case.a_data },
+            };
+
+            assert_eq!(
+                dib.expand_color_palette().bitmap_buffer.a_data,
+                case.expected,
+                "case {i}: {}",
+                case.desc,
+            );
+        }
     }
 }
