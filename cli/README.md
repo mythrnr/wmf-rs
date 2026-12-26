@@ -36,7 +36,9 @@ Options:
 
 The output file is only written if the conversion succeeds. If the default,
 `output.svg`, is a symbolic link, the command fails instead of overwriting the
-target of the link.
+target of the link. An existing `output.svg` is replaced by a new file, so its
+permissions and other hard links to it are not kept. An output file with
+another name is overwritten in place, and links are followed.
 
 ## License
 

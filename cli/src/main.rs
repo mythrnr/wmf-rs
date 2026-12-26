@@ -38,17 +38,8 @@ impl Cli {
         let wmf = std::fs::read(&self.input)?;
         let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())?;
 
-        // Nobody asked for the default name to be written, so whoever prepared
-        // the directory could use a link to have another file overwritten.
-        if self.output == Self::DEFAULT_OUTPUT
-            && std::fs::symlink_metadata(&self.output)
-                .is_ok_and(|metadata| metadata.is_symlink())
-        {
-            return Err(format!(
-                "{} is a symbolic link, name the output file with --output",
-                self.output,
-            )
-            .into());
+        if self.output == Self::DEFAULT_OUTPUT {
+            return Self::write_default_output(&svg);
         }
 
         std::fs::write(&self.output, svg).inspect_err(|_| {
@@ -56,6 +47,52 @@ impl Cli {
             // it is the one to report.
             let _ = std::fs::remove_file(&self.output);
         })?;
+
+        Ok(())
+    }
+
+    /// Writes `svg` to a new file that then takes the place of the default
+    /// output.
+    ///
+    /// Nobody asked for the default name to be written, so whoever prepared
+    /// the directory could use a link to have another file overwritten.
+    /// Renaming replaces a link, even one that appears at the last moment,
+    /// while opening the name would write to the target of the link.
+    fn write_default_output(
+        svg: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if std::fs::symlink_metadata(Self::DEFAULT_OUTPUT)
+            .is_ok_and(|metadata| metadata.is_symlink())
+        {
+            return Err(format!(
+                "{} is a symbolic link, name the output file with --output",
+                Self::DEFAULT_OUTPUT,
+            )
+            .into());
+        }
+
+        // The process id alone is often the same in containers, where a file
+        // that was left behind would then block every later run.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let temporary = format!(
+            ".{}.{}-{nanos}.tmp",
+            Self::DEFAULT_OUTPUT,
+            std::process::id(),
+        );
+        // Unlike `std::fs::write`, this fails if there is a file or a link.
+        let mut file = std::fs::File::create_new(&temporary)?;
+
+        std::io::Write::write_all(&mut file, svg)
+            .and_then(|()| {
+                // Windows does not rename a file that is open.
+                drop(file);
+                std::fs::rename(&temporary, Self::DEFAULT_OUTPUT)
+            })
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&temporary);
+            })?;
 
         Ok(())
     }
