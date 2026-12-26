@@ -138,6 +138,26 @@ impl BitmapInfoHeader {
         size as usize
     }
 
+    /// Whether the pixel data is stored in a compressed format, which means
+    /// that its length does not follow from the dimensions.
+    pub(crate) fn is_compressed(&self) -> bool {
+        match self {
+            Self::Core(_) => false,
+            Self::Info(BitmapInfoHeaderInfo { compression, .. })
+            | Self::V4(BitmapInfoHeaderV4 { compression, .. })
+            | Self::V5(BitmapInfoHeaderV5 { compression, .. }) => !matches!(
+                compression,
+                crate::parser::Compression::BI_RGB
+                    | crate::parser::Compression::BI_BITFIELDS
+                    | crate::parser::Compression::BI_CMYK
+            ),
+        }
+    }
+
+    /// Returns the number of entries in the color table.
+    ///
+    /// For indexed colors, a ColorUsed value of zero or above the maximum for
+    /// the BitCount value stands for that maximum.
     pub fn color_used(&self) -> u32 {
         match self {
             Self::Core(BitmapInfoHeaderCore { bit_count, .. }) => {
@@ -148,18 +168,17 @@ impl BitmapInfoHeader {
             })
             | Self::V4(BitmapInfoHeaderV4 { bit_count, color_used, .. })
             | Self::V5(BitmapInfoHeaderV5 { bit_count, color_used, .. }) => {
-                if *color_used == 0
-                    && matches!(
-                        bit_count,
-                        crate::parser::BitCount::BI_BITCOUNT_1
-                            | crate::parser::BitCount::BI_BITCOUNT_2
-                            | crate::parser::BitCount::BI_BITCOUNT_3
-                    )
-                {
-                    2u32.pow(*bit_count as u32)
-                } else {
-                    *color_used
+                if !matches!(
+                    bit_count,
+                    crate::parser::BitCount::BI_BITCOUNT_1
+                        | crate::parser::BitCount::BI_BITCOUNT_2
+                        | crate::parser::BitCount::BI_BITCOUNT_3
+                ) {
+                    return *color_used;
                 }
+
+                let max = 2u32.pow(*bit_count as u32);
+                if *color_used == 0 { max } else { max.min(*color_used) }
             }
         }
     }

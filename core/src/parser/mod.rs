@@ -197,6 +197,9 @@ pub(crate) fn read_variable<R: crate::Read>(
     // elsewhere (e.g. `records::consume_remaining_bytes`) for
     // consistency.
     const CHUNK: usize = 4096;
+    // `len` usually comes from the file and can claim gigabytes that never
+    // follow, so only this much is reserved before any data has been read.
+    const MAX_INITIAL_CAPACITY: usize = 64 * 1024;
 
     if len == 0 {
         return Ok((Vec::new(), 0));
@@ -208,7 +211,7 @@ pub(crate) fn read_variable<R: crate::Read>(
         return Ok((buffer, len));
     }
 
-    let mut buffer = Vec::with_capacity(len);
+    let mut buffer = Vec::with_capacity(len.min(MAX_INITIAL_CAPACITY));
     let mut scratch = [0u8; CHUNK];
     let mut remaining = len;
     while remaining > 0 {

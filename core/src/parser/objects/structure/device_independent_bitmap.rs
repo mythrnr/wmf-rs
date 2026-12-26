@@ -249,11 +249,14 @@ impl Colors {
     ) -> Result<(Self, usize), crate::parser::ParseError> {
         use crate::parser::records::{read_field, read_with};
 
+        // `colors_length` has no upper limit when a pixel has 16 bits or more,
+        // so it must not decide how much is reserved before reading.
+        let initial_capacity = colors_length.min(256);
         let mut consumed_bytes: usize = 0;
 
         match color_usage {
             crate::parser::ColorUsage::DIB_RGB_COLORS if core => {
-                let mut table = Vec::with_capacity(colors_length);
+                let mut table = Vec::with_capacity(initial_capacity);
 
                 for _ in 0..colors_length {
                     let v = read_with(
@@ -267,7 +270,7 @@ impl Colors {
                 Ok((Colors::RGBTriple(table), consumed_bytes))
             }
             crate::parser::ColorUsage::DIB_RGB_COLORS => {
-                let mut table = Vec::with_capacity(colors_length);
+                let mut table = Vec::with_capacity(initial_capacity);
 
                 for _ in 0..colors_length {
                     let v = read_with(
@@ -281,7 +284,7 @@ impl Colors {
                 Ok((Colors::RGBQuad(table), consumed_bytes))
             }
             crate::parser::ColorUsage::DIB_PAL_COLORS => {
-                let mut table = Vec::with_capacity(colors_length);
+                let mut table = Vec::with_capacity(initial_capacity);
 
                 for _ in 0..colors_length {
                     let v = read_field(buf, &mut consumed_bytes)?;
