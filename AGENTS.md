@@ -58,7 +58,7 @@ Docker dev shell (`make docker-dev`).
   `core/src/`; shared helpers are in the `test_helpers` module in
   `core/src/parser/records/mod.rs`.
 - Integration tests live in `core/tests/` with `core/tests/mod.rs` as the
-  entry point.
+  entry point. `cli/tests/` runs the compiled `wmf-cli`.
 
 ## Releases
 

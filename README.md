@@ -129,6 +129,9 @@ Options:
 The `wmf-wasm` crate provides WebAssembly bindings built with `wasm-pack`.
 
 ```html
+<input id="input" type="file" accept=".wmf">
+<img id="output" alt="">
+
 <script type="module">
 import init, { convertWmf2Svg, setLogLevel } from "./wmf_wasm.js";
 
@@ -150,7 +153,11 @@ async function run() {
       const bytes = new Uint8Array(e.target.result);
       const svg = convertWmf2Svg(bytes);
 
-      document.getElementById("output").innerHTML = svg;
+      const image = document.getElementById("output");
+      URL.revokeObjectURL(image.src);
+      image.src = URL.createObjectURL(
+        new Blob([svg], { type: "image/svg+xml" }),
+      );
     };
 
     fileReader.readAsArrayBuffer(files[0]);
@@ -160,6 +167,10 @@ async function run() {
 run();
 </script>
 ```
+
+Show the result as an image, as above, rather than inserting it into the page.
+The ids in an SVG are only unique within that file, so inline SVGs in one page
+can pick up each other's patterns and clip paths.
 
 To build and run the WASM demo locally:
 

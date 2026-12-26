@@ -1,5 +1,6 @@
 mod bitmap;
 mod brush;
+mod escape;
 mod object_table;
 mod output_size;
 

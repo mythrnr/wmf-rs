@@ -1,8 +1,3 @@
-use std::{
-    fs::File,
-    io::{Read, Write},
-};
-
 use clap::Parser;
 use tracing_subscriber::{
     EnvFilter,
@@ -24,7 +19,7 @@ struct Cli {
     #[arg(short, long)]
     input: String,
     /// The destination file path to save converted SVG
-    #[arg(short, long, default_value = "output.svg")]
+    #[arg(short, long, default_value = Self::DEFAULT_OUTPUT)]
     output: String,
     /// Omit logs except error log
     #[arg(short, long)]
@@ -32,6 +27,38 @@ struct Cli {
     /// Print debug logs
     #[arg(long)]
     verbose: bool,
+}
+
+impl Cli {
+    const DEFAULT_OUTPUT: &str = "output.svg";
+
+    /// Converts the input file and writes the output file, which is not
+    /// touched unless the conversion succeeds.
+    fn convert(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let wmf = std::fs::read(&self.input)?;
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())?;
+
+        // Nobody asked for the default name to be written, so whoever prepared
+        // the directory could use a link to have another file overwritten.
+        if self.output == Self::DEFAULT_OUTPUT
+            && std::fs::symlink_metadata(&self.output)
+                .is_ok_and(|metadata| metadata.is_symlink())
+        {
+            return Err(format!(
+                "{} is a symbolic link, name the output file with --output",
+                self.output,
+            )
+            .into());
+        }
+
+        std::fs::write(&self.output, svg).inspect_err(|_| {
+            // Do not leave a truncated document behind. The error that caused
+            // it is the one to report.
+            let _ = std::fs::remove_file(&self.output);
+        })?;
+
+        Ok(())
+    }
 }
 
 /// Main entry point for wmf-cli.
@@ -74,45 +101,9 @@ fn main() {
 
     let _span = tracing::info_span!("main", input = %cli.input).entered();
 
-    let Ok(mut input) = File::open(cli.input.clone()).inspect_err(|err| {
-        tracing::error!(%err);
-    }) else {
-        std::process::exit(1);
-    };
-
-    let Ok(mut output) = File::create(cli.output.clone()).inspect_err(|err| {
-        tracing::error!(%err);
-    }) else {
-        std::process::exit(1);
-    };
-
-    let mut buffer = vec![];
-    if let Err(err) = input.read_to_end(&mut buffer) {
+    if let Err(err) = cli.convert() {
         tracing::error!(%err);
         std::process::exit(1);
-    }
-
-    match wmf_core::converter::convert_to_svg(buffer.as_slice()) {
-        Ok(bytes) => {
-            if let Err(err) = output.write_all(&bytes) {
-                tracing::error!(%err);
-
-                // ignore error.
-                let _ = std::fs::remove_file(cli.output)
-                    .inspect_err(|err| tracing::error!(%err));
-
-                std::process::exit(1);
-            }
-        }
-        Err(err) => {
-            tracing::error!(%err);
-
-            // ignore error.
-            let _ = std::fs::remove_file(cli.output)
-                .inspect_err(|err| tracing::error!(%err));
-
-            std::process::exit(1);
-        }
     }
 
     tracing::info!("Converted successfully.");

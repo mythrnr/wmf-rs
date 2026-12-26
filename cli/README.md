@@ -34,6 +34,10 @@ Options:
   -V, --version          Print version
 ```
 
+The output file is only written if the conversion succeeds. If the default,
+`output.svg`, is a symbolic link, the command fails instead of overwriting the
+target of the link.
+
 ## License
 
 This project is licensed under the

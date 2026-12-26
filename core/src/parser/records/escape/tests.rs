@@ -353,3 +353,32 @@ fn parse_rejects_record_function_mismatch() {
         "expected lower-byte MismatchedField, got {err:?}",
     );
 }
+
+/// Size includes Size, Version and Points, so it cannot be below 16.
+#[test]
+fn encapsulated_postscript_checks_size() {
+    for (size, data, is_ok) in [
+        (0_u32, &[][..], false),
+        (15, &[], false),
+        (16, &[], true),
+        (18, &[0xAA, 0xBB], true),
+        (19, &[0xAA, 0xBB], false),
+    ] {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&size.to_le_bytes());
+        payload.extend_from_slice(&[0; 12]); // Version, Points
+        payload.extend_from_slice(data);
+        let record = build_escape_record(
+            MetafileEscapes::ENCAPSULATED_POSTSCRIPT as u16,
+            payload.len() as u16,
+            &payload,
+        );
+
+        assert_eq!(
+            parse_escape_record(&record).is_ok(),
+            is_ok,
+            "size {size} with {} bytes of data",
+            data.len(),
+        );
+    }
+}

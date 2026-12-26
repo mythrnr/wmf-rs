@@ -49,12 +49,17 @@ async function run() {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const svg = convertWmf2Svg(bytes);
 
-  document.getElementById("output").innerHTML = svg;
+  const image = document.getElementById("output"); // <img>
+  image.src = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
 }
 
 run();
 </script>
 ```
+
+Show the result as an image, as above, rather than inserting it into the page.
+The ids in an SVG are only unique within that file, so inline SVGs in one page
+can pick up each other's patterns and clip paths.
 
 To build and run the demo locally:
 

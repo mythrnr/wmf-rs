@@ -4,3 +4,4 @@
 mod allocation;
 mod converter;
 mod drawing;
+mod log_events;
