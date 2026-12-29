@@ -119,7 +119,7 @@ Options:
   -i, --input <INPUT>    The WMF file path to convert to SVG
   -o, --output <OUTPUT>  The destination file path to save converted SVG [default: output.svg]
   -q, --quiet            Omit logs except error log
-      --verbose          Print debug logs
+      --verbose          Print debug logs (cannot be used with --quiet)
   -h, --help             Print help
   -V, --version          Print version
 ```

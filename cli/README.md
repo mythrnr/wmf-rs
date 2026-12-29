@@ -29,7 +29,7 @@ Options:
   -i, --input <INPUT>    The WMF file path to convert to SVG
   -o, --output <OUTPUT>  The destination file path to save converted SVG [default: output.svg]
   -q, --quiet            Omit logs except error log
-      --verbose          Print debug logs
+      --verbose          Print debug logs (cannot be used with --quiet)
   -h, --help             Print help
   -V, --version          Print version
 ```
@@ -38,7 +38,11 @@ The output file is only written if the conversion succeeds. If the default,
 `output.svg`, is a symbolic link, the command fails instead of overwriting the
 target of the link. An existing `output.svg` is replaced by a new file, so its
 permissions and other hard links to it are not kept. An output file with
-another name is overwritten in place, and links are followed.
+another name is overwritten in place, and links are followed. The command
+fails if the input and the output are the same file.
+
+Logs go to standard error, so `--output /dev/stdout` can feed the SVG into a
+pipe.
 
 ## License
 
