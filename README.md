@@ -179,6 +179,9 @@ make serve
 # Open http://localhost:8080
 ```
 
+The demo answers on this machine only. To open it from other devices, start it
+with `make serve host=0.0.0.0`.
+
 Pre-built artifacts (`wmf_wasm_bg.wasm`, `wmf_wasm.js`, `wmf_wasm.d.ts`) are
 attached to each release on the
 [GitHub Releases](https://github.com/mythrnr/wmf-rs/releases) page in two
@@ -246,7 +249,8 @@ version-bump PR:
    Trusted Publishing.
 
 To re-run a release whose tag already exists, dispatch the "Release"
-workflow manually from the Actions tab with the version as input.
+workflow manually from the Actions tab with the version as input. It builds
+the tagged commit, whichever branch the run is started from.
 
 ## License
 
