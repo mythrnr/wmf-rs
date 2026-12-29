@@ -31,12 +31,12 @@ impl META_EOF {
         crate::parser::ParseError::expect_eq(
             "record_size (words)",
             u32::from(record_size),
-            3_u32,
+            crate::parser::RecordSize::HEADER_WORDS,
         )?;
         crate::parser::ParseError::expect_eq(
             "record_function",
             record_function,
-            0x0000_u16,
+            crate::parser::RecordType::META_EOF as u16,
         )?;
 
         Ok(Self { record_size, record_function })
@@ -56,16 +56,16 @@ mod tests {
     }
 
     #[test]
-    fn parse_wrong_size() {
-        let record_size = crate::parser::RecordSize::from_raw(4);
-        let mut empty: &[u8] = &[];
-        assert!(META_EOF::parse(&mut empty, record_size, 0x0000).is_err());
-    }
+    fn parse_rejects_wrong_values() {
+        for (words, record_function) in [(4, 0x0000), (3, 0x0001)] {
+            let record_size = crate::parser::RecordSize::from_raw(words);
+            let mut empty: &[u8] = &[];
 
-    #[test]
-    fn parse_wrong_function() {
-        let record_size = crate::parser::RecordSize::from_raw(3);
-        let mut empty: &[u8] = &[];
-        assert!(META_EOF::parse(&mut empty, record_size, 0x0001).is_err());
+            assert!(
+                META_EOF::parse(&mut empty, record_size, record_function)
+                    .is_err(),
+                "{words} words, {record_function:#06X}",
+            );
+        }
     }
 }

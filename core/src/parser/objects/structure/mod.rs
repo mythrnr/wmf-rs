@@ -29,28 +29,3 @@ pub use self::{
     pitch_and_family::*, point_l::*, point_s::*, poly_polygon::*, rect::*,
     rect_l::*, rgb_quad::*, rgb_triple::*, scan::*, size_l::*,
 };
-use crate::imports::*;
-
-/// Convert UTF16-LE bytes to String.
-fn utf16le_bytes_to_string(
-    bytes: &[u8],
-) -> Result<String, crate::parser::ParseError> {
-    if bytes.len() % 2 != 0 {
-        return Err(crate::parser::ParseError::UnexpectedPattern {
-            cause: "Byte array length must be even".into(),
-        });
-    }
-
-    let u16_vec = bytes
-        .chunks_exact(2)
-        .map(|chunk| {
-            u16::from_le_bytes(chunk.try_into().expect("should be converted"))
-        })
-        .collect::<Vec<_>>();
-
-    String::from_utf16(&u16_vec).map_err(|err| {
-        crate::parser::ParseError::UnexpectedPattern {
-            cause: err.to_string().into(),
-        }
-    })
-}

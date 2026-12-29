@@ -1,7 +1,4 @@
-use super::{
-    META_CREATEREGION, RED, create_brush, create_region, delete, record,
-    record_from_bytes, select, wmf,
-};
+use super::{create_brush, create_region, delete, select};
 
 const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
@@ -19,7 +16,7 @@ fn create_region_of_empty_scans(scans: i16) -> Vec<u8> {
     // Count, Top, Bottom, Count2
     params.extend([0; 4].repeat(scans.unsigned_abs().into()));
 
-    record(META_CREATEREGION, &params)
+    super::record(super::META_CREATEREGION, &params)
 }
 
 /// Text of `length` characters that are positioned one by one.
@@ -32,14 +29,14 @@ fn spaced_text(length: u16) -> Vec<u8> {
     params.extend(vec![b'a'; count.next_multiple_of(2)]);
     params.extend(1_u16.to_le_bytes().repeat(count));
 
-    record_from_bytes(META_EXTTEXTOUT, &params)
+    super::record_from_bytes(META_EXTTEXTOUT, &params)
 }
 
 fn convert(
     number_of_objects: u16,
     records: &[Vec<u8>],
 ) -> (String, crate::allocation::HeapUse) {
-    let data = wmf(number_of_objects, records);
+    let data = super::wmf(number_of_objects, records);
     let (result, heap) = crate::allocation::measure(|| {
         wmf_core::converter::convert_to_svg(data.as_slice())
     });
@@ -59,15 +56,15 @@ fn region_outline_is_defined_once() {
     const REPETITIONS: usize = 20;
     const MAX_BYTES_PER_REPETITION: usize = 8192;
 
-    let setup = [create_brush(RED), create_region(5000), select(0)];
+    let setup = [create_brush(super::RED), create_region(5000), select(0)];
     let cases = [
         TestCase {
             desc: "PAINTREGION",
-            record: record(META_PAINTREGION, &[1]),
+            record: super::record(META_PAINTREGION, &[1]),
         },
         TestCase {
             desc: "FILLREGION",
-            record: record(META_FILLREGION, &[1, 0]),
+            record: super::record(META_FILLREGION, &[1, 0]),
         },
     ];
 
@@ -114,8 +111,8 @@ fn region_outline_is_not_reused_for_other_coordinates() {
         expected_outlines: usize,
     }
 
-    let paint = || record(META_PAINTREGION, &[0]);
-    let move_origin = |x: i16| record(META_SETWINDOWORG, &[0, x]);
+    let paint = || super::record(META_PAINTREGION, &[0]);
+    let move_origin = |x: i16| super::record(META_SETWINDOWORG, &[0, x]);
 
     let cases = [
         TestCase {
@@ -169,8 +166,8 @@ fn repeated_region_outlines_are_limited() {
 
     const REPETITIONS: usize = 1000;
 
-    let paint = || record(META_PAINTREGION, &[0]);
-    let move_origin = |x: i16| record(META_SETWINDOWORG, &[0, x]);
+    let paint = || super::record(META_PAINTREGION, &[0]);
+    let move_origin = |x: i16| super::record(META_SETWINDOWORG, &[0, x]);
     let alternate_origin = |repetitions: usize| {
         let step = vec![move_origin(0), paint(), move_origin(1), paint()];
         [vec![create_region(5000)], vec![step; repetitions / 2].concat()]
@@ -178,8 +175,8 @@ fn repeated_region_outlines_are_limited() {
     };
     // A scale that is not a number never equals itself.
     let lose_scale = || {
-        let grow = record(META_SCALEWINDOWEXT, &[1, 1, 1, i16::MAX]);
-        let clear = record(META_SCALEWINDOWEXT, &[1, 1, 1, 0]);
+        let grow = super::record(META_SCALEWINDOWEXT, &[1, 1, 1, i16::MAX]);
+        let clear = super::record(META_SCALEWINDOWEXT, &[1, 1, 1, 0]);
         [vec![grow; 10], vec![clear]].concat()
     };
 
@@ -213,7 +210,7 @@ fn repeated_region_outlines_are_limited() {
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let data = wmf(1, &case.records);
+        let data = super::wmf(1, &case.records);
         let result = wmf_core::converter::convert_to_svg(data.as_slice());
 
         match result {
@@ -251,7 +248,7 @@ fn memory_use_follows_the_size_of_input_and_output() {
         params.extend([0; 8]); // Colors
         params.resize(params.len() + 4096 / 8 * 4096, 0);
 
-        record_from_bytes(META_SETDIBTODEV, &params)
+        super::record_from_bytes(META_SETDIBTODEV, &params)
     };
 
     let cases = [

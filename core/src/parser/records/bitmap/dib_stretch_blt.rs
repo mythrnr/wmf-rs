@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_DIBSTRETCHBLT Record specifies the transfer of a block of pixels in
 /// device-independent format according to a raster operation, with possible
 /// expansion or contraction.
@@ -70,7 +68,7 @@ pub enum META_DIBSTRETCHBLT {
         x_dest: i16,
         /// DIB (variable): A variable-sized DeviceIndependentBitmap Object
         /// that is the source of the color data.
-        target: Box<crate::parser::DeviceIndependentBitmap>,
+        target: crate::imports::Box<crate::parser::DeviceIndependentBitmap>,
     },
     WithoutBitmap {
         /// RecordSize: A 32-bit unsigned integer that defines the number of
@@ -150,45 +148,17 @@ impl META_DIBSTRETCHBLT {
         let y_src = read_field(buf, &mut record_size)?;
         let x_src = read_field(buf, &mut record_size)?;
 
-        let bitmap_specified =
-            u32::from(record_size) != u32::from((record_function >> 8) + 3);
-        let reserved = if bitmap_specified {
-            [0; 2]
-        } else {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-            record_size.consume(c);
-            v
-        };
+        let reserved = super::read_reserved_without_bitmap(
+            buf,
+            &mut record_size,
+            record_function,
+        )?;
         let dest_height = read_field(buf, &mut record_size)?;
         let dest_width = read_field(buf, &mut record_size)?;
         let y_dest = read_field(buf, &mut record_size)?;
         let x_dest = read_field(buf, &mut record_size)?;
 
-        let record = if bitmap_specified {
-            let target = read_with(buf, &mut record_size, |b| {
-                // The record has no ColorUsage field: its color table always
-                // contains RGB values.
-                crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
-                    b,
-                    crate::parser::ColorUsage::DIB_RGB_COLORS,
-                )
-            })?;
-
-            Self::WithBitmap {
-                record_size,
-                record_function,
-                raster_operation,
-                src_height,
-                src_width,
-                y_src,
-                x_src,
-                dest_height,
-                dest_width,
-                y_dest,
-                x_dest,
-                target: Box::new(target),
-            }
-        } else {
+        let record = if let Some(reserved) = reserved {
             Self::WithoutBitmap {
                 record_size,
                 record_function,
@@ -202,6 +172,27 @@ impl META_DIBSTRETCHBLT {
                 dest_width,
                 y_dest,
                 x_dest,
+            }
+        } else {
+            let target = read_with(
+                buf,
+                &mut record_size,
+                super::parse_dib_without_color_usage,
+            )?;
+
+            Self::WithBitmap {
+                record_size,
+                record_function,
+                raster_operation,
+                src_height,
+                src_width,
+                y_src,
+                x_src,
+                dest_height,
+                dest_width,
+                y_dest,
+                x_dest,
+                target: crate::imports::Box::new(target),
             }
         };
 

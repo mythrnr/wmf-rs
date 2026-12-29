@@ -108,7 +108,7 @@ pub struct BitmapInfoHeaderV5 {
     /// endpoints and gamma values in this structure SHOULD be used to
     /// translate the color values before they are passed to the device.
     ///
-    /// See the LogColorSpace and LogColorSpace ObjectW objects for details
+    /// See the LogColorSpace and LogColorSpaceW Objects for details
     /// concerning a logical color space.
     pub color_space_type: crate::parser::LogicalColorSpace,
     /// Endpoints (36 bytes): A CIEXYZTriple Object that defines the CIE
@@ -163,6 +163,9 @@ pub struct BitmapInfoHeaderV5 {
 }
 
 impl BitmapInfoHeaderV5 {
+    /// The size of the header in bytes.
+    pub(crate) const HEADER_SIZE: u32 = 124;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
@@ -199,9 +202,9 @@ impl BitmapInfoHeaderV5 {
             y_pels_per_meter,
             color_used,
             color_important,
-            mut red_mask,
-            mut green_mask,
-            mut blue_mask,
+            red_mask,
+            green_mask,
+            blue_mask,
             alpha_mask,
             color_space_type,
             endpoints,
@@ -209,28 +212,6 @@ impl BitmapInfoHeaderV5 {
             gamma_green,
             gamma_blue,
         } = header;
-
-        if matches!(
-            bit_count,
-            crate::parser::BitCount::BI_BITCOUNT_4
-                | crate::parser::BitCount::BI_BITCOUNT_6
-        ) && matches!(compression, crate::parser::Compression::BI_RGB)
-        {
-            // set default bit fields
-            match bit_count {
-                crate::parser::BitCount::BI_BITCOUNT_4 => {
-                    red_mask = 0x00007C00;
-                    green_mask = 0x000003E0;
-                    blue_mask = 0x0000001F;
-                }
-                crate::parser::BitCount::BI_BITCOUNT_6 => {
-                    red_mask = 0x00FF0000;
-                    green_mask = 0x0000FF00;
-                    blue_mask = 0x000000FF;
-                }
-                _ => {}
-            }
-        }
 
         Ok((
             Self {

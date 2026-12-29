@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_POLYLINE Record draws a series of line segments by connecting the
 /// points in the specified array.
 #[derive(Clone, Debug)]
@@ -17,7 +15,7 @@ pub struct META_POLYLINE {
     pub number_of_points: i16,
     /// aPoints (variable): A NumberOfPoints array of 32-bit PointS Objects, in
     /// logical units.
-    pub a_points: Vec<crate::parser::PointS>,
+    pub a_points: crate::imports::Vec<crate::parser::PointS>,
 }
 
 impl META_POLYLINE {
@@ -35,29 +33,13 @@ impl META_POLYLINE {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_POLYLINE,
         )?;
 
-        let number_of_points = read_field(buf, &mut record_size)?;
-
-        crate::parser::ParseError::expect_non_negative(
-            "number_of_points",
-            number_of_points,
-        )?;
-
-        let mut a_points = Vec::with_capacity(number_of_points as usize);
-
-        for _ in 0..number_of_points {
-            a_points.push(read_with(
-                buf,
-                &mut record_size,
-                crate::parser::PointS::parse,
-            )?);
-        }
+        let (number_of_points, a_points) =
+            super::read_points(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
@@ -84,7 +66,7 @@ mod tests {
 
     #[test]
     fn parse_two_points() {
-        let mut payload = Vec::new();
+        let mut payload = crate::imports::Vec::new();
         payload.extend_from_slice(&2_i16.to_le_bytes());
         payload.extend_from_slice(&10_i16.to_le_bytes());
         payload.extend_from_slice(&20_i16.to_le_bytes());

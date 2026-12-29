@@ -1,8 +1,3 @@
-use super::{
-    RED, create_brush, create_pattern_brush, create_region, delete, draw,
-    record, record_from_bytes, rect_attributes, select, wmf,
-};
-
 const META_DIBBITBLT: u16 = 0x0940;
 const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
@@ -19,7 +14,7 @@ fn raster_operation(function: u16, values: &[i16]) -> Vec<u8> {
     let mut params = PATCOPY.to_le_bytes().to_vec();
     params.extend(values.iter().flat_map(|value| value.to_le_bytes()));
 
-    record_from_bytes(function, &params)
+    super::record_from_bytes(function, &params)
 }
 
 /// Returns the image of the pattern that `fill` refers to.
@@ -52,29 +47,29 @@ fn pattern_is_defined_once_per_brush() {
 
     // Slot 0 holds the brush, which is also selected, and slot 1 a region.
     let setup = [
-        create_pattern_brush(100, 0),
-        create_region(1),
-        select(0),
-        record(META_SETBKMODE, &[OPAQUE]),
+        super::create_pattern_brush(100, 0),
+        super::create_region(1),
+        super::select(0),
+        super::record(META_SETBKMODE, &[OPAQUE]),
     ];
 
     let cases = [
-        TestCase { desc: "Shape", record: draw() },
+        TestCase { desc: "Shape", record: super::draw() },
         TestCase {
             desc: "PAINTREGION",
-            record: record(META_PAINTREGION, &[1]),
+            record: super::record(META_PAINTREGION, &[1]),
         },
         TestCase {
             desc: "FILLREGION",
-            record: record(META_FILLREGION, &[1, 0]),
+            record: super::record(META_FILLREGION, &[1, 0]),
         },
         TestCase {
             desc: "FRAMEREGION",
-            record: record(META_FRAMEREGION, &[1, 0, 2, 2]),
+            record: super::record(META_FRAMEREGION, &[1, 0, 2, 2]),
         },
         TestCase {
             desc: "Background of opaque text",
-            record: record(META_EXTTEXTOUT, &[0, 0, 0, 0]),
+            record: super::record(META_EXTTEXTOUT, &[0, 0, 0, 0]),
         },
         TestCase {
             desc: "PATBLT",
@@ -90,7 +85,7 @@ fn pattern_is_defined_once_per_brush() {
         let convert = |repetitions: usize| {
             let mut records = setup.to_vec();
             records.extend(vec![case.record.clone(); repetitions]);
-            let data = wmf(2, &records);
+            let data = super::wmf(2, &records);
             let (result, heap) = crate::allocation::measure(|| {
                 wmf_core::converter::convert_to_svg(data.as_slice())
             });
@@ -133,21 +128,21 @@ fn pattern_is_defined_once_per_brush() {
 fn pattern_is_not_reused_for_another_brush() {
     const BRUSHES: u8 = 20;
 
-    let mut records = vec![create_brush(RED)];
+    let mut records = vec![super::create_brush(super::RED)];
     for value in 0..BRUSHES {
         records.extend([
-            create_pattern_brush(1, value),
-            select(1),
-            draw(),
-            select(0),
-            delete(1),
+            super::create_pattern_brush(1, value),
+            super::select(1),
+            super::draw(),
+            super::select(0),
+            super::delete(1),
         ]);
     }
 
-    let data = wmf(2, &records);
+    let data = super::wmf(2, &records);
     let svg = wmf_core::converter::convert_to_svg(data.as_slice())
         .expect("conversion failed");
-    let fills = rect_attributes(&svg, "fill");
+    let fills = super::rect_attributes(&svg, "fill");
     let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
     let images: std::collections::BTreeSet<_> =
         fills.iter().map(|fill| pattern_image(&svg, fill)).collect();

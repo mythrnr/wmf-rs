@@ -1,301 +1,41 @@
-use crate::{
-    converter::svg::node::{Data, Node},
-    imports::*,
-    parser::*,
-};
+use crate::{converter::svg::node::Node, imports::*, parser::PointS};
 
-pub fn css_color_from_color_ref(c: &ColorRef) -> String {
+pub fn css_color_from_color_ref(c: &crate::parser::ColorRef) -> String {
     format!("#{:02X}{:02X}{:02X}", c.red, c.green, c.blue)
 }
 
-pub fn url_string(link: &str) -> String {
-    format!("url({link})")
-}
-
-pub fn as_point_string(point: &PointS) -> String {
-    format!("{},{}", point.x, point.y)
+/// Refers to the definition with the given id.
+pub fn url_string(id: &str) -> String {
+    format!("url(#{id})")
 }
 
 impl crate::converter::Bitmap {
     pub fn as_data_url(&self) -> String {
         use base64::{Engine, engine::general_purpose::STANDARD};
-        format!("data:image/bmp;base64,{}", STANDARD.encode(self.as_slice()))
+
+        const PREFIX: &str = "data:image/bmp;base64,";
+
+        let encoded_len =
+            base64::encoded_len(self.as_slice().len(), true).unwrap_or(0);
+        let mut url = String::with_capacity(PREFIX.len() + encoded_len);
+        url.push_str(PREFIX);
+        STANDARD.encode_string(self.as_slice(), &mut url);
+        url
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum Fill {
-    Pattern { pattern: Node },
-    Value { value: String },
-}
+/// Displays a point in the format of the `points` attribute.
+pub struct DisplayPoint<'a>(pub &'a PointS);
 
-impl From<&Brush> for Fill {
-    fn from(v: &Brush) -> Self {
-        match v {
-            Brush::DIBPatternPT { brush_hatch, .. } => {
-                let data = crate::converter::Bitmap::from(brush_hatch.clone())
-                    .as_data_url();
-                let image = Node::new("image")
-                    .set("x", "0")
-                    .set("y", "0")
-                    .set("width", brush_hatch.dib_header_info.width())
-                    .set("height", brush_hatch.dib_header_info.height())
-                    .set("href", data);
-                let pattern = Node::new("pattern")
-                    .set("patternUnits", "userSpaceOnUse")
-                    .set("patternContentUnits", "userSpaceOnUse")
-                    .set("x", "0")
-                    .set("y", "0")
-                    .set("width", brush_hatch.dib_header_info.width())
-                    .set("height", brush_hatch.dib_header_info.height())
-                    .add(image);
-
-                Fill::Pattern { pattern }
-            }
-            Brush::Hatched { color_ref, brush_hatch } => {
-                let path = match brush_hatch {
-                    HatchStyle::HS_HORIZONTAL => {
-                        let data = Data::new().move_to("0 0").line_to("10 0");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                    HatchStyle::HS_VERTICAL => {
-                        let data = Data::new().move_to("0 0").line_to("0 10");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                    HatchStyle::HS_FDIAGONAL => {
-                        let data = Data::new().move_to("0 10").line_to("10 0");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                    HatchStyle::HS_BDIAGONAL => {
-                        let data = Data::new().move_to("0 0").line_to("10 10");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                    HatchStyle::HS_CROSS => {
-                        let data = Data::new()
-                            .move_to("0 0")
-                            .line_to("10 0")
-                            .move_to("0 0")
-                            .line_to("0 10");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                    HatchStyle::HS_DIAGCROSS => {
-                        let data = Data::new()
-                            .move_to("0 0")
-                            .line_to("10 10")
-                            .move_to("10 0")
-                            .line_to("0 10");
-
-                        Node::new("path")
-                            .set("stroke", css_color_from_color_ref(color_ref))
-                            .set("d", data)
-                    }
-                };
-
-                let pattern = Node::new("pattern")
-                    .set("patternUnits", "userSpaceOnUse")
-                    .set("patternContentUnits", "userSpaceOnUse")
-                    .set("x", "0")
-                    .set("y", "0")
-                    .set("width", "10")
-                    .set("height", "10")
-                    .add(path);
-
-                Fill::Pattern { pattern }
-            }
-            Brush::Pattern { brush_hatch } => {
-                let bitmap = crate::parser::DeviceIndependentBitmap::from(
-                    brush_hatch.clone(),
-                );
-                let data = crate::converter::Bitmap::from(bitmap).as_data_url();
-                let image = Node::new("image")
-                    .set("x", "0")
-                    .set("y", "0")
-                    .set("width", brush_hatch.width)
-                    .set("height", brush_hatch.height)
-                    .set("href", data);
-                let pattern = Node::new("pattern")
-                    .set("patternUnits", "userSpaceOnUse")
-                    .set("patternContentUnits", "userSpaceOnUse")
-                    .set("x", "0")
-                    .set("y", "0")
-                    .set("width", brush_hatch.width)
-                    .set("height", brush_hatch.height)
-                    .add(image);
-
-                Fill::Pattern { pattern }
-            }
-            Brush::Solid { color_ref } => {
-                Fill::Value { value: css_color_from_color_ref(color_ref) }
-            }
-            Brush::Null => Fill::Value { value: "none".to_owned() },
-        }
+impl core::fmt::Display for DisplayPoint<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{},{}", self.0.x, self.0.y)
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Stroke {
-    /// set true if stroke should not be rendered
-    none: bool,
-    /// sets the color of the line around an element
-    color: ColorRef,
-    /// sets the width of the line around an element
-    width: i16,
-    /// sets the opacity of the line around an element
-    opacity: f32,
-    /// sets the shape of the end-lines for a line or open path
-    line_cap: String,
-    /// sets the line to show as a dashed line
-    dash_array: String,
-    /// sets the shape of the corners where two lines meet
-    line_join: String,
-}
-
-impl Default for Stroke {
-    fn default() -> Self {
-        Self {
-            none: false,
-            color: ColorRef::black(),
-            width: 1,
-            opacity: 1_f32,
-            line_cap: "butt".to_owned(),
-            dash_array: "none".to_owned(),
-            line_join: "miter".to_owned(),
-        }
-    }
-}
-
-impl From<&Pen> for Stroke {
-    fn from(v: &Pen) -> Self {
-        if v.style.style == PenStyle::PS_NULL {
-            return Self { none: true, ..Default::default() };
-        }
-
-        let mut stroke = Self::default();
-
-        match v.style.end_cap {
-            PenStyle::PS_SOLID => {
-                "round".clone_into(&mut stroke.line_cap);
-            }
-            PenStyle::PS_ENDCAP_SQUARE => {
-                "square".clone_into(&mut stroke.line_cap);
-            }
-            _ => {
-                "butt".clone_into(&mut stroke.line_cap);
-            }
-        }
-
-        match v.style.line_join {
-            PenStyle::PS_SOLID => {
-                "round".clone_into(&mut stroke.line_join);
-            }
-            PenStyle::PS_JOIN_BEVEL => {
-                "bevel".clone_into(&mut stroke.line_join);
-            }
-            _ => {
-                "miter".clone_into(&mut stroke.line_join);
-            }
-        }
-
-        // Dash pattern ratios relative to pen width, based on
-        // typical Windows GDI behavior:
-        //   dash = 4w, dot = w, gap = 2w
-        // Use at least 1 for the effective width so that
-        // cosmetic pens (width 0) produce valid patterns.
-        let w = i16::max(v.width.x, 1);
-
-        match v.style.style {
-            PenStyle::PS_DASH => {
-                let dash = w.saturating_mul(4);
-                let gap = w.saturating_mul(2);
-                stroke.dash_array = format!("{dash} {gap}");
-            }
-            PenStyle::PS_DOT => {
-                let dot = w;
-                let gap = w.saturating_mul(2);
-                stroke.dash_array = format!("{dot} {gap}");
-            }
-            PenStyle::PS_ALTERNATE => {
-                "1 1".clone_into(&mut stroke.dash_array);
-            }
-            PenStyle::PS_DASHDOT => {
-                let dash = w.saturating_mul(4);
-                let dot = w;
-                let gap = w.saturating_mul(2);
-                stroke.dash_array = format!("{dash} {gap} {dot} {gap}");
-            }
-            PenStyle::PS_DASHDOTDOT => {
-                let dash = w.saturating_mul(4);
-                let dot = w;
-                let gap = w.saturating_mul(2);
-                stroke.dash_array =
-                    format!("{dash} {gap} {dot} {gap} {dot} {gap}");
-            }
-            _ => {}
-        }
-
-        stroke.color = v.color_ref.clone();
-        stroke.width = if v.width.x == 0 { 1 } else { v.width.x };
-        stroke
-    }
-}
-
-impl Stroke {
-    pub fn set_props(&self, elem: Node) -> Node {
-        if self.none {
-            return elem.set("stroke", "none");
-        }
-
-        elem.set("stroke", css_color_from_color_ref(&self.color))
-            .set("stroke-dasharray", &self.dash_array)
-            .set("stroke-linecap", &self.line_cap)
-            .set("stroke-linejoin", &self.line_join)
-            .set("stroke-opacity", format!("{:.02}", self.opacity))
-            .set("stroke-width", self.width)
-    }
-}
-
-impl Font {
-    pub fn set_props(
-        &self,
-        mut elem: Node,
-        point: &PointS,
-    ) -> (Node, Vec<String>) {
-        let mut styles = Vec::with_capacity(2);
-
-        if self.italic {
-            styles.push("font-style: italic;".to_owned());
-        }
-
-        {
-            let mut v = Vec::with_capacity(2);
-
-            if self.underline {
-                v.push("underline");
-            }
-
-            if self.strike_out {
-                v.push("line-through");
-            }
-
-            if !v.is_empty() {
-                styles.push(format!("text-decoration: {};", v.join(" ")));
-            }
-        };
+impl crate::parser::Font {
+    pub(crate) fn set_props(&self, mut elem: Node, point: &PointS) -> Node {
+        const TENTHS_PER_DEGREE: f32 = 10.0;
 
         // WMF orientation and escapement are in tenths of
         // degrees. Convert to degrees using f32 to preserve
@@ -304,7 +44,7 @@ impl Font {
         if self.orientation != 0 {
             let ori_deg = (f32::from(self.orientation)
                 - f32::from(self.escapement))
-                / 10.0;
+                / TENTHS_PER_DEGREE;
 
             if ori_deg.abs() > f32::EPSILON {
                 elem = elem.set("rotate", -ori_deg);
@@ -312,27 +52,64 @@ impl Font {
         }
 
         if self.escapement != 0 {
-            let esc_deg = f32::from(self.escapement) / 10.0;
+            let esc_deg = f32::from(self.escapement) / TENTHS_PER_DEGREE;
 
-            elem = elem.set(
+            elem = elem.set_string(
                 "transform",
                 format!("rotate({}, {} {})", -esc_deg, point.x, point.y,),
             );
         }
 
-        let mut font_family: Vec<&str> = vec![];
+        elem.set_string("font-family", self.svg_font_family())
+            .set("font-size", self.svg_font_size())
+            .set_string("font-weight", Self::svg_font_weight(self.weight))
+    }
 
-        font_family.push(self.facename.as_str());
-        self.fallback_facename.iter().for_each(|f| {
-            font_family.push(f.as_str());
-        });
+    /// Returns the CSS declarations for what has no attribute.
+    pub(crate) fn styles(&self) -> Vec<String> {
+        let mut styles = Vec::with_capacity(2);
 
-        elem = elem
-            .set("font-family", format!("'{}'", font_family.join("','")))
-            .set("font-size", self.height.abs())
-            .set("font-weight", Self::svg_font_weight(self.weight));
+        if self.italic {
+            styles.push("font-style: italic;".to_owned());
+        }
 
-        (elem, styles)
+        let decoration = match (self.underline, self.strike_out) {
+            (true, true) => Some("underline line-through"),
+            (true, false) => Some("underline"),
+            (false, true) => Some("line-through"),
+            (false, false) => None,
+        };
+
+        if let Some(decoration) = decoration {
+            styles.push(format!("text-decoration: {decoration};"));
+        }
+
+        styles
+    }
+
+    /// Returns the names of the font and its fallbacks as a CSS list.
+    fn svg_font_family(&self) -> String {
+        let mut font_family = String::new();
+
+        for name in
+            core::iter::once(&self.facename).chain(&self.fallback_facename)
+        {
+            if !font_family.is_empty() {
+                font_family.push(',');
+            }
+
+            font_family.push('\'');
+            font_family.push_str(name);
+            font_family.push('\'');
+        }
+
+        font_family
+    }
+
+    /// Returns the size of the font without the sign, which only tells whether
+    /// the height includes the internal leading.
+    pub(crate) fn svg_font_size(&self) -> i16 {
+        self.height.abs()
     }
 
     /// Convert a WMF `Font.weight` (0..=1000, where 0 is FW_DONTCARE) into a
@@ -350,32 +127,185 @@ impl Font {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Stroke {
+    /// set true if stroke should not be rendered
+    none: bool,
+    /// sets the color of the line around an element
+    color: crate::parser::ColorRef,
+    /// sets the width of the line around an element
+    width: i16,
+    /// sets the opacity of the line around an element
+    opacity: f32,
+    /// sets the shape of the end-lines for a line or open path
+    line_cap: &'static str,
+    /// sets the line to show as a dashed line
+    dash_array: Cow<'static, str>,
+    /// sets the shape of the corners where two lines meet
+    line_join: &'static str,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Self {
+            none: false,
+            color: crate::parser::ColorRef::black(),
+            width: 1,
+            opacity: 1_f32,
+            line_cap: "butt",
+            dash_array: "none".into(),
+            line_join: "miter",
+        }
+    }
+}
+
+impl From<&crate::parser::Pen> for Stroke {
+    fn from(v: &crate::parser::Pen) -> Self {
+        if v.style.style == crate::parser::PenStyle::PS_NULL {
+            return Self { none: true, ..Default::default() };
+        }
+
+        let mut stroke = Self::default();
+
+        match v.style.end_cap {
+            crate::parser::PenStyle::PS_SOLID => {
+                stroke.line_cap = "round";
+            }
+            crate::parser::PenStyle::PS_ENDCAP_SQUARE => {
+                stroke.line_cap = "square";
+            }
+            _ => {}
+        }
+
+        match v.style.line_join {
+            crate::parser::PenStyle::PS_SOLID => {
+                stroke.line_join = "round";
+            }
+            crate::parser::PenStyle::PS_JOIN_BEVEL => {
+                stroke.line_join = "bevel";
+            }
+            _ => {}
+        }
+
+        // Dash pattern ratios relative to pen width, based on
+        // typical Windows GDI behavior:
+        //   dash = 4w, dot = w, gap = 2w
+        // Use at least 1 for the effective width so that
+        // cosmetic pens (width 0) produce valid patterns.
+        let w = i16::max(v.width.x, 1);
+        let dash = w.saturating_mul(4);
+        let dot = w;
+        let gap = w.saturating_mul(2);
+
+        match v.style.style {
+            crate::parser::PenStyle::PS_DASH => {
+                stroke.dash_array = format!("{dash} {gap}").into();
+            }
+            crate::parser::PenStyle::PS_DOT => {
+                stroke.dash_array = format!("{dot} {gap}").into();
+            }
+            crate::parser::PenStyle::PS_ALTERNATE => {
+                stroke.dash_array = "1 1".into();
+            }
+            crate::parser::PenStyle::PS_DASHDOT => {
+                stroke.dash_array = format!("{dash} {gap} {dot} {gap}").into();
+            }
+            crate::parser::PenStyle::PS_DASHDOTDOT => {
+                stroke.dash_array =
+                    format!("{dash} {gap} {dot} {gap} {dot} {gap}").into();
+            }
+            _ => {}
+        }
+
+        stroke.color = v.color_ref.clone();
+        stroke.width = if v.width.x == 0 { 1 } else { v.width.x };
+        stroke
+    }
+}
+
+impl Stroke {
+    pub fn set_props(self, elem: Node) -> Node {
+        if self.none {
+            return elem.set_string("stroke", "none");
+        }
+
+        elem.set_string("stroke", css_color_from_color_ref(&self.color))
+            .set_string("stroke-dasharray", self.dash_array)
+            .set_string("stroke-linecap", self.line_cap)
+            .set_string("stroke-linejoin", self.line_join)
+            .set_string("stroke-opacity", format!("{:.02}", self.opacity))
+            .set("stroke-width", self.width)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn svg_font_weight_maps_dontcare_to_normal() {
-        assert_eq!(Font::svg_font_weight(0), "normal");
+    fn font_names_and_decorations_are_joined() {
+        let font = crate::converter::SelectedGraphicsObject::default().font;
+
+        for (fallback, underline, strike_out, family, styles) in [
+            (vec![], false, false, "&apos;A&apos;", vec![]),
+            (vec!["B"], true, false, "&apos;A&apos;,&apos;B&apos;", vec![
+                "text-decoration: underline;",
+            ]),
+            (
+                vec!["B", "C"],
+                false,
+                true,
+                "&apos;A&apos;,&apos;B&apos;,&apos;C&apos;",
+                vec!["text-decoration: line-through;"],
+            ),
+            (vec![], true, true, "&apos;A&apos;", vec![
+                "text-decoration: underline line-through;",
+            ]),
+        ] {
+            let font = crate::parser::Font {
+                facename: "A".to_owned(),
+                fallback_facename: fallback
+                    .into_iter()
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                underline,
+                strike_out,
+                ..(*font).clone()
+            };
+            let markup = font
+                .set_props(Node::new("text"), &PointS { x: 0, y: 0 })
+                .to_string();
+
+            assert!(
+                markup.contains(&format!("font-family=\"{family}\"")),
+                "{markup}",
+            );
+            assert_eq!(font.styles(), styles);
+        }
     }
 
     #[test]
-    fn svg_font_weight_passes_through_canonical_values() {
-        assert_eq!(Font::svg_font_weight(400), "400");
-        assert_eq!(Font::svg_font_weight(700), "700");
-    }
-
-    #[test]
-    fn svg_font_weight_snaps_to_nearest_hundred() {
-        assert_eq!(Font::svg_font_weight(350), "400");
-        assert_eq!(Font::svg_font_weight(349), "300");
-    }
-
-    #[test]
-    fn svg_font_weight_clamps_out_of_range() {
-        assert_eq!(Font::svg_font_weight(50), "100");
-        assert_eq!(Font::svg_font_weight(950), "900");
-        assert_eq!(Font::svg_font_weight(1000), "900");
-        assert_eq!(Font::svg_font_weight(-1), "100");
+    fn svg_font_weight_is_valid_in_svg() {
+        for (weight, expected) in [
+            // FW_DONTCARE
+            (0, "normal"),
+            // Multiples of 100
+            (400, "400"),
+            (700, "700"),
+            // Snapped to the nearest hundred
+            (349, "300"),
+            (350, "400"),
+            // Clamped
+            (-1, "100"),
+            (50, "100"),
+            (950, "900"),
+            (1000, "900"),
+        ] {
+            assert_eq!(
+                crate::parser::Font::svg_font_weight(weight),
+                expected,
+                "{weight}"
+            );
+        }
     }
 }

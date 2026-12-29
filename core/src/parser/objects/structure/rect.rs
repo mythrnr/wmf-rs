@@ -35,7 +35,9 @@ impl Rect {
 
         Ok((Self { left, top, right, bottom }, consumed_bytes))
     }
+}
 
+impl Rect {
     pub fn overlap(&self, other: &Rect) -> Option<Rect> {
         let left = self.left.max(other.left);
         let top = self.top.min(other.top);
@@ -73,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_insufficient_buffer() {
+    fn parse_truncated() {
         let data = [10_i16.to_le_bytes(), 20_i16.to_le_bytes()].concat();
         let mut reader = &data[..];
         assert!(Rect::parse(&mut reader).is_err());

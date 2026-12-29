@@ -18,11 +18,9 @@ impl PointL {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         let mut consumed_bytes: usize = 0;
-        let x = read_field(buf, &mut consumed_bytes)?;
-        let y = read_field(buf, &mut consumed_bytes)?;
+        let x = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
+        let y = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
 
         Ok((Self { x, y }, consumed_bytes))
     }

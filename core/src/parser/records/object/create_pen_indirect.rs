@@ -28,7 +28,7 @@ impl META_CREATEPENINDIRECT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
+        use crate::parser::records::read_with;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,

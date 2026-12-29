@@ -29,3 +29,34 @@ pub use self::{
     poly_polygon::*, polygon::*, rectangle::*, round_rect::*, set_pixel::*,
     text_out::*,
 };
+
+/// Reads NumberOfPoints and as many points.
+fn read_points<R: crate::Read>(
+    buf: &mut R,
+    record_size: &mut crate::parser::RecordSize,
+) -> Result<
+    (i16, crate::imports::Vec<crate::parser::PointS>),
+    crate::parser::ParseError,
+> {
+    use crate::parser::records::{read_field, read_with};
+
+    let number_of_points = read_field(buf, record_size)?;
+
+    crate::parser::ParseError::expect_non_negative(
+        "number_of_points",
+        number_of_points,
+    )?;
+
+    let mut a_points =
+        crate::imports::Vec::with_capacity(number_of_points as usize);
+
+    for _ in 0..number_of_points {
+        a_points.push(read_with(
+            buf,
+            record_size,
+            crate::parser::PointS::parse,
+        )?);
+    }
+
+    Ok((number_of_points, a_points))
+}

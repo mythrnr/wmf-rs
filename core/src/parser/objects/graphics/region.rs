@@ -98,37 +98,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_negative_scan_count() {
-        let mut data = Vec::new();
-        data.extend_from_slice(&0_u16.to_le_bytes());
-        data.extend_from_slice(&0x0006_i16.to_le_bytes());
-        data.extend_from_slice(&0_u32.to_le_bytes());
-        data.extend_from_slice(&0_i16.to_le_bytes());
-        data.extend_from_slice(&(-1_i16).to_le_bytes()); // negative scan_count
-        data.extend_from_slice(&0_i16.to_le_bytes());
-        data.extend_from_slice(&[0u8; 8]);
-        let mut reader = &data[..];
-        assert!(
-            Region::parse(&mut reader).is_err(),
-            "negative scan_count should be rejected"
-        );
-    }
+    fn parse_rejects_invalid_header() {
+        for (desc, object_type, scan_count) in [
+            ("negative scan_count should be rejected", 0x0006_i16, -1_i16),
+            (
+                "object_type != 0x0006 should be rejected before reading scans",
+                0x0005,
+                0,
+            ),
+        ] {
+            let mut data = Vec::new();
+            data.extend_from_slice(&0_u16.to_le_bytes());
+            data.extend_from_slice(&object_type.to_le_bytes());
+            data.extend_from_slice(&0_u32.to_le_bytes());
+            data.extend_from_slice(&0_i16.to_le_bytes());
+            data.extend_from_slice(&scan_count.to_le_bytes());
+            data.extend_from_slice(&0_i16.to_le_bytes());
+            data.extend_from_slice(&[0u8; 8]);
 
-    #[test]
-    fn parse_bad_object_type() {
-        let mut data = Vec::new();
-        data.extend_from_slice(&0_u16.to_le_bytes());
-        data.extend_from_slice(&0x0005_i16.to_le_bytes()); // wrong
-        data.extend_from_slice(&0_u32.to_le_bytes());
-        data.extend_from_slice(&0_i16.to_le_bytes());
-        data.extend_from_slice(&0_i16.to_le_bytes());
-        data.extend_from_slice(&0_i16.to_le_bytes());
-        data.extend_from_slice(&[0u8; 8]);
-        let mut reader = &data[..];
-        assert!(
-            Region::parse(&mut reader).is_err(),
-            "object_type != 0x0006 should be rejected before reading scans"
-        );
+            assert!(Region::parse(&mut &data[..]).is_err(), "{desc}");
+        }
     }
 
     #[test]

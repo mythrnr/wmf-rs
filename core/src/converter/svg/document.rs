@@ -4,11 +4,11 @@ use crate::{
         svg::{
             device_context::Window,
             node::{Data, Node},
-            util::{Fill, url_string},
+            util::{css_color_from_color_ref, url_string},
         },
     },
     imports::*,
-    parser::{Brush, Region},
+    parser::Brush,
 };
 
 /// The SVG document while it is being drawn.
@@ -27,7 +27,7 @@ pub struct Document {
     max_repeated_scans: usize,
     /// The outlines of the regions, by address like `fills`. An outline has
     /// converted coordinates, so it belongs to the mapping it was made with.
-    outlines: BTreeMap<usize, (Weak<Region>, Window, String)>,
+    outlines: BTreeMap<usize, (Weak<crate::parser::Region>, Window, String)>,
     /// The scans and scanlines of all outlines that were made anew.
     repeated_scans: usize,
 }
@@ -55,6 +55,13 @@ impl Document {
     /// a scan without scanlines writes nothing. A scanline writes up to 66
     /// bytes, so this allows up to 66 MB of repeated outlines.
     const MAX_REPEATED_SCANS: usize = 1_000_000;
+
+    fn append(markup: &mut String, node: &Node) {
+        use core::fmt::Write;
+
+        // Writing to a String cannot fail.
+        let _ = write!(markup, "{node}");
+    }
 
     /// Fails if the document has become larger than allowed.
     pub fn check_size(&self) -> Result<(), PlayError> {
@@ -84,9 +91,9 @@ impl Document {
     /// that the region takes in the file.
     pub fn count_outline(
         &mut self,
-        region: &Arc<Region>,
+        region: &Arc<crate::parser::Region>,
     ) -> Result<(), PlayError> {
-        if !self.outlines.contains_key(&Arc::as_ptr(region).addr()) {
+        if !self.outlines.contains_key(&Self::outline_key(region)) {
             return Ok(());
         }
 
@@ -117,18 +124,25 @@ impl Document {
     /// to it.
     pub fn define_outline(
         &mut self,
-        region: &Arc<Region>,
+        region: &Arc<crate::parser::Region>,
         mapping: Window,
         outline: Data,
     ) -> String {
-        let id = self.next_id("region");
-        let reference = format!("#{id}");
-        self.define(&Node::new("path").set("d", outline).set("id", id));
+        let path = Node::new("path").set_string("d", String::from(outline));
+        let reference = format!("#{}", self.define_with_id("region", path));
         self.outlines.insert(
-            Arc::as_ptr(region).addr(),
+            Self::outline_key(region),
             (Arc::downgrade(region), mapping, reference.clone()),
         );
         reference
+    }
+
+    /// Adds `node` to the definitions with an id of its own, which begins with
+    /// `prefix`, and returns the id.
+    pub fn define_with_id(&mut self, prefix: &str, node: Node) -> String {
+        let id = format!("{prefix}{}", self.definition_count);
+        self.define(&node.set("id", &id));
+        id
     }
 
     /// Returns the value of the `fill` attribute that paints with `brush`.
@@ -143,9 +157,7 @@ impl Document {
 
         match Fill::from(brush.as_ref()) {
             Fill::Pattern { pattern } => {
-                let id = self.next_id("defs");
-                let fill = url_string(&format!("#{id}"));
-                self.define(&pattern.set("id", id));
+                let fill = url_string(&self.define_with_id("defs", pattern));
                 self.fills
                     .insert(address, (Arc::downgrade(brush), fill.clone()));
                 fill
@@ -154,22 +166,21 @@ impl Document {
         }
     }
 
-    /// Returns an id for the next definition.
-    pub fn next_id(&self, prefix: &str) -> String {
-        format!("{prefix}{}", self.definition_count)
-    }
-
     /// Returns the reference to the outline of `region` if it was defined for
     /// `mapping`.
     pub fn outline(
         &self,
-        region: &Arc<Region>,
+        region: &Arc<crate::parser::Region>,
         mapping: &Window,
     ) -> Option<String> {
         self.outlines
-            .get(&Arc::as_ptr(region).addr())
+            .get(&Self::outline_key(region))
             .filter(|(_, defined_for, _)| defined_for == mapping)
             .map(|(_, _, reference)| reference.clone())
+    }
+
+    fn outline_key(region: &Arc<crate::parser::Region>) -> usize {
+        Arc::as_ptr(region).addr()
     }
 
     /// Adds `node` to the elements that are drawn.
@@ -201,25 +212,119 @@ impl Document {
         .concat()
         .into_bytes()
     }
+}
 
-    fn append(markup: &mut String, node: &Node) {
-        use core::fmt::Write;
+#[derive(Clone, Debug)]
+enum Fill {
+    Pattern { pattern: Node },
+    Value { value: String },
+}
 
-        // Writing to a String cannot fail.
-        let _ = write!(markup, "{node}");
+impl Fill {
+    fn image_pattern(
+        bitmap: &crate::converter::Bitmap,
+        width: String,
+        height: String,
+    ) -> Node {
+        let image = Node::new("image")
+            .set_string("x", "0")
+            .set_string("y", "0")
+            .set("width", &width)
+            .set("height", &height)
+            .set_string("href", bitmap.as_data_url());
+
+        Self::pattern(width, height, image)
+    }
+
+    fn pattern(
+        width: impl Into<Cow<'static, str>>,
+        height: impl Into<Cow<'static, str>>,
+        content: Node,
+    ) -> Node {
+        Node::new("pattern")
+            .set_string("patternUnits", "userSpaceOnUse")
+            .set_string("patternContentUnits", "userSpaceOnUse")
+            .set_string("x", "0")
+            .set_string("y", "0")
+            .set_string("width", width)
+            .set_string("height", height)
+            .add(content)
+    }
+}
+
+impl From<&Brush> for Fill {
+    fn from(v: &Brush) -> Self {
+        match v {
+            Brush::DIBPatternPT { brush_hatch, .. } => {
+                let header = &brush_hatch.dib_header_info;
+
+                Fill::Pattern {
+                    pattern: Self::image_pattern(
+                        &brush_hatch.into(),
+                        header.width().to_string(),
+                        header.height().to_string(),
+                    ),
+                }
+            }
+            Brush::Hatched { color_ref, brush_hatch } => {
+                const SIZE: &str = "10";
+
+                let data = match brush_hatch {
+                    crate::parser::HatchStyle::HS_HORIZONTAL => Data::new()
+                        .move_to("0 0")
+                        .line_to(format_args!("{SIZE} 0")),
+                    crate::parser::HatchStyle::HS_VERTICAL => Data::new()
+                        .move_to("0 0")
+                        .line_to(format_args!("0 {SIZE}")),
+                    crate::parser::HatchStyle::HS_FDIAGONAL => Data::new()
+                        .move_to(format_args!("0 {SIZE}"))
+                        .line_to(format_args!("{SIZE} 0")),
+                    crate::parser::HatchStyle::HS_BDIAGONAL => Data::new()
+                        .move_to("0 0")
+                        .line_to(format_args!("{SIZE} {SIZE}")),
+                    crate::parser::HatchStyle::HS_CROSS => Data::new()
+                        .move_to("0 0")
+                        .line_to(format_args!("{SIZE} 0"))
+                        .move_to("0 0")
+                        .line_to(format_args!("0 {SIZE}")),
+                    crate::parser::HatchStyle::HS_DIAGCROSS => Data::new()
+                        .move_to("0 0")
+                        .line_to(format_args!("{SIZE} {SIZE}"))
+                        .move_to(format_args!("{SIZE} 0"))
+                        .line_to(format_args!("0 {SIZE}")),
+                };
+
+                let path = Node::new("path")
+                    .set_string("stroke", css_color_from_color_ref(color_ref))
+                    .set_string("d", String::from(data));
+
+                Fill::Pattern { pattern: Self::pattern(SIZE, SIZE, path) }
+            }
+            Brush::Pattern { brush_hatch } => Fill::Pattern {
+                pattern: Self::image_pattern(
+                    &brush_hatch.into(),
+                    brush_hatch.width.to_string(),
+                    brush_hatch.height.to_string(),
+                ),
+            },
+            Brush::Solid { color_ref } => {
+                Fill::Value { value: css_color_from_color_ref(color_ref) }
+            }
+            Brush::Null => Fill::Value { value: "none".to_owned() },
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::{Rect, Scan, ScanLine};
+    use crate::parser::{Rect, ScanLine};
 
     /// A region with one scan for each item, which is its number of scanlines.
-    fn region(scans: &[usize]) -> Arc<Region> {
+    fn region(scans: &[usize]) -> Arc<crate::parser::Region> {
         let a_scans = scans
             .iter()
-            .map(|&lines| Scan {
+            .map(|&lines| crate::parser::Scan {
                 count: 0,
                 top: 0,
                 bottom: 0,
@@ -228,7 +333,7 @@ mod tests {
             })
             .collect();
 
-        Arc::new(Region {
+        Arc::new(crate::parser::Region {
             next_in_chain: 0,
             object_type: 6,
             object_count: 0,

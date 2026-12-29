@@ -10,8 +10,9 @@ pub struct META_SELECTCLIPREGION {
     /// MUST match the lower byte of the RecordType Enumeration table value
     /// META_SELECTCLIPREGION.
     pub record_function: u16,
-    /// Region (variable): A 16-bit unsigned integer used to index into the WMF
-    /// Object Table to get the region to be inverted.
+    /// Region (2 bytes): A 16-bit unsigned integer used to index into the WMF
+    /// Object Table to get the region to be selected as the clipping
+    /// region.
     pub region: u16,
 }
 
@@ -30,14 +31,12 @@ impl META_SELECTCLIPREGION {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_SELECTCLIPREGION,
         )?;
 
-        let region = read_field(buf, &mut record_size)?;
+        let region = crate::parser::records::read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

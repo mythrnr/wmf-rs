@@ -5,8 +5,9 @@ mod log;
 mod object_table;
 mod output_size;
 mod record_size;
+mod rendering;
 
-use wmf_core::converter::{ConvertError, PlayError, Player};
+use wmf_core::converter::ConvertError;
 
 /// Builds a minimal `META_HEADER` (memory metafile, version 3) so each
 /// test case can focus on the records that follow it.
@@ -250,8 +251,8 @@ fn convert_to_svg_rejects_broken_input() {
 /// the trait's default no-op handlers.
 struct NullPlayer;
 
-impl Player for NullPlayer {
-    fn generate(self) -> Result<Vec<u8>, PlayError> {
+impl wmf_core::converter::Player for NullPlayer {
+    fn generate(self) -> Result<Vec<u8>, wmf_core::converter::PlayError> {
         Ok(b"custom output".to_vec())
     }
 
@@ -259,7 +260,7 @@ impl Player for NullPlayer {
         self,
         _record_number: usize,
         _header: wmf_core::parser::MetafileHeader,
-    ) -> Result<Self, PlayError> {
+    ) -> Result<Self, wmf_core::converter::PlayError> {
         Ok(self)
     }
 }

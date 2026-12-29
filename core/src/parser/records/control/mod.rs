@@ -9,11 +9,11 @@ pub use self::{eof::*, header::*, placeable::*};
 
 #[derive(Clone, Debug)]
 pub enum MetafileHeader {
+    StartsWithHeader(crate::parser::META_HEADER),
     StartsWithPlaceable(
         crate::parser::META_PLACEABLE,
         crate::parser::META_HEADER,
     ),
-    StartsWithHeader(crate::parser::META_HEADER),
 }
 
 impl MetafileHeader {
@@ -35,11 +35,9 @@ impl MetafileHeader {
         let mut consumed_bytes: usize = 0;
         let mut key: u32 = read_field(buf, &mut consumed_bytes)?;
 
-        let placeable = if key == 0x9AC6CDD7 {
-            // Reset the byte counter to match the original behavior:
-            // when a placeable header is detected, only the post-placeable
-            // read (placeable + new key) is reported, dropping the initial
-            // key read.
+        let placeable = if key == crate::parser::META_PLACEABLE::KEY {
+            // Only what follows the key is counted, that is the rest of the
+            // placeable header and the new key.
             consumed_bytes = 0;
             let v = read_with(buf, &mut consumed_bytes, |b| {
                 crate::parser::META_PLACEABLE::parse(b, key)
@@ -66,11 +64,10 @@ impl MetafileHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::imports::*;
 
     #[test]
     fn parse_with_placeable() {
-        let mut data = Vec::new();
+        let mut data = crate::imports::Vec::new();
         data.extend_from_slice(&0x9AC6CDD7_u32.to_le_bytes());
         data.extend_from_slice(&0_u16.to_le_bytes());
         data.extend_from_slice(&0_i16.to_le_bytes());
@@ -106,7 +103,7 @@ mod tests {
 
     #[test]
     fn parse_without_placeable() {
-        let mut data = Vec::new();
+        let mut data = crate::imports::Vec::new();
         data.extend_from_slice(&0x0001_u16.to_le_bytes());
         data.extend_from_slice(&9_u16.to_le_bytes());
         data.extend_from_slice(&0x0300_u16.to_le_bytes());
@@ -129,24 +126,18 @@ mod tests {
     }
 
     #[test]
-    fn parse_invalid_number_of_members() {
-        let mut data = Vec::new();
-        data.extend_from_slice(&0x0001_u16.to_le_bytes());
-        data.extend_from_slice(&9_u16.to_le_bytes());
-        data.extend_from_slice(&0x0300_u16.to_le_bytes());
-        data.extend_from_slice(&50_u16.to_le_bytes());
-        data.extend_from_slice(&0_u16.to_le_bytes());
-        data.extend_from_slice(&3_u16.to_le_bytes());
-        data.extend_from_slice(&20_u32.to_le_bytes());
-        data.extend_from_slice(&1_u16.to_le_bytes()); // invalid
+    fn parse_rejects_invalid_data() {
+        for (desc, data) in [
+            (
+                "NumberOfMembers is not zero",
+                &[0x0001_u16, 9, 0x0300, 50, 0, 3, 20, 0, 1][..],
+            ),
+            ("no data", &[]),
+        ] {
+            let data: crate::imports::Vec<u8> =
+                data.iter().flat_map(|v| v.to_le_bytes()).collect();
 
-        let mut reader = &data[..];
-        assert!(MetafileHeader::parse(&mut reader).is_err());
-    }
-
-    #[test]
-    fn parse_empty_buffer() {
-        let mut reader: &[u8] = &[];
-        assert!(MetafileHeader::parse(&mut reader).is_err());
+            assert!(MetafileHeader::parse(&mut &data[..]).is_err(), "{desc}");
+        }
     }
 }

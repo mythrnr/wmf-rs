@@ -1,10 +1,14 @@
 impl crate::parser::META_ESCAPE {
-    pub(super) fn parse_as_META_ESCAPE_ENHANCED_METAFILE<R: crate::Read>(
+    pub(crate) fn parse_as_META_ESCAPE_ENHANCED_METAFILE<R: crate::Read>(
         buf: &mut R,
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
         use crate::parser::records::{read_bytes_field, read_field};
+
+        /// The size of the fields from CommentIdentifier to
+        /// EnhancedMetafileDataSize, which ByteCount includes.
+        const FIXED_FIELDS_SIZE: u32 = 34;
 
         let byte_count: u16 = read_field(buf, &mut record_size)?;
         let comment_identifier: u32 = read_field(buf, &mut record_size)?;
@@ -18,24 +22,19 @@ impl crate::parser::META_ESCAPE {
         let enhanced_metafile_data_size: u32 =
             read_field(buf, &mut record_size)?;
 
-        let Some(expected_byte_count) =
-            enhanced_metafile_data_size.checked_add(34)
-        else {
-            return Err(crate::parser::ParseError::FieldOutOfRange {
-                field: "enhanced_metafile_data_size",
-                actual: u64::from(enhanced_metafile_data_size),
-                max: u64::from(u32::MAX - 34),
-                width_bits: 32,
-            });
-        };
+        crate::parser::ParseError::expect_le(
+            "enhanced_metafile_data_size",
+            enhanced_metafile_data_size,
+            u32::MAX - FIXED_FIELDS_SIZE,
+        )?;
 
         // byte_count is u16 but the spec defines it relative to a u32
         // sum; widen for the comparison so width_bits stays 32 and the
-        // hex display matches `expected_byte_count`'s width.
+        // hex display matches the width of the expected value.
         crate::parser::ParseError::expect_eq(
             "byte_count",
             u32::from(byte_count),
-            expected_byte_count,
+            FIXED_FIELDS_SIZE + enhanced_metafile_data_size,
         )?;
         crate::parser::ParseError::expect_eq(
             "comment_identifier",

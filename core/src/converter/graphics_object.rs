@@ -1,16 +1,16 @@
-use crate::{converter::LogLimit, imports::*, parser::*};
+use crate::{imports::*, parser::ClipPrecision};
 
-/// Brushes and regions can hold megabytes of data, so they are shared by
-/// everything that uses them.
+/// Brushes and regions can hold megabytes of data, and fonts own strings, so
+/// they are shared by everything that uses them.
 #[derive(Clone, Debug)]
 pub enum GraphicsObject {
-    Brush(Arc<Brush>),
-    Font(Font),
+    Brush(Arc<crate::parser::Brush>),
+    Font(Arc<crate::parser::Font>),
+    Null,
     /// Without its colors, because nothing is drawn with a palette.
     Palette,
-    Pen(Pen),
-    Region(Arc<Region>),
-    Null,
+    Pen(crate::parser::Pen),
+    Region(Arc<crate::parser::Region>),
 }
 
 /// The object table of a metafile.
@@ -20,7 +20,7 @@ pub struct GraphicsObjects {
     /// Slots whose object was deleted. Keeping them apart makes it possible to
     /// find the lowest free slot without scanning the table.
     freed: BTreeSet<usize>,
-    log_limit: LogLimit,
+    log_limit: crate::converter::log_limit::LogLimit,
     /// The slots used so far. The others are not stored, because the header
     /// can ask for 65535 of them without defining a single object.
     slots: Vec<GraphicsObject>,
@@ -46,12 +46,16 @@ impl GraphicsObjects {
             return;
         }
 
-        if let Some(slot) = self.slots.get_mut(i)
-            && !matches!(slot, GraphicsObject::Null)
-        {
-            *slot = GraphicsObject::Null;
-            self.freed.insert(i);
-        }
+        let Some(slot) = self
+            .slots
+            .get_mut(i)
+            .filter(|slot| !matches!(slot, GraphicsObject::Null))
+        else {
+            return;
+        };
+
+        *slot = GraphicsObject::Null;
+        self.freed.insert(i);
     }
 
     pub fn get(&mut self, i: usize) -> &GraphicsObject {
@@ -82,16 +86,18 @@ impl GraphicsObjects {
 
 #[derive(Clone, Debug)]
 pub struct SelectedGraphicsObject {
-    pub brush: Arc<Brush>,
-    pub font: Font,
-    pub pen: Pen,
+    pub brush: Arc<crate::parser::Brush>,
+    pub font: Arc<crate::parser::Font>,
+    pub pen: crate::parser::Pen,
 }
 
 impl Default for SelectedGraphicsObject {
     fn default() -> Self {
+        const FACENAME: &str = "System";
+
         SelectedGraphicsObject {
-            brush: Arc::new(Brush::Null),
-            font: Font {
+            brush: Arc::new(crate::parser::Brush::Null),
+            font: Arc::new(crate::parser::Font {
                 height: 12,
                 width: 12,
                 escapement: 0,
@@ -100,41 +106,41 @@ impl Default for SelectedGraphicsObject {
                 italic: false,
                 underline: false,
                 strike_out: false,
-                charset: CharacterSet::ANSI_CHARSET,
-                out_precision: OutPrecision::OUT_DEFAULT_PRECIS,
+                charset: crate::parser::CharacterSet::ANSI_CHARSET,
+                out_precision: crate::parser::OutPrecision::OUT_DEFAULT_PRECIS,
                 clip_precision: ClipPrecision::CLIP_DEFAULT_PRECIS,
-                quality: FontQuality::DEFAULT_QUALITY,
-                pitch_and_family: PitchAndFamily {
-                    family: FamilyFont::FF_DONTCARE,
-                    pitch: PitchFont::DEFAULT_PITCH,
+                quality: crate::parser::FontQuality::DEFAULT_QUALITY,
+                pitch_and_family: crate::parser::PitchAndFamily {
+                    family: crate::parser::FamilyFont::FF_DONTCARE,
+                    pitch: crate::parser::PitchFont::DEFAULT_PITCH,
                 },
-                facename: "System".to_owned(),
-                fallback_facename: vec!["System".to_owned()],
-            },
-            pen: Pen {
-                style: PenStyleSubsection {
-                    style: PenStyle::PS_SOLID,
-                    end_cap: PenStyle::PS_ENDCAP_FLAT,
-                    line_join: PenStyle::PS_JOIN_MITER,
-                    typ: PenStyle::PS_SOLID,
+                facename: FACENAME.to_owned(),
+                fallback_facename: vec![FACENAME.to_owned()],
+            }),
+            pen: crate::parser::Pen {
+                style: crate::parser::PenStyleSubsection {
+                    style: crate::parser::PenStyle::PS_SOLID,
+                    end_cap: crate::parser::PenStyle::PS_ENDCAP_FLAT,
+                    line_join: crate::parser::PenStyle::PS_JOIN_MITER,
+                    typ: crate::parser::PenStyle::PS_SOLID,
                 },
-                width: PointS { x: 1, y: 0 },
-                color_ref: ColorRef::black(),
+                width: crate::parser::PointS { x: 1, y: 0 },
+                color_ref: crate::parser::ColorRef::black(),
             },
         }
     }
 }
 
 impl SelectedGraphicsObject {
-    pub fn set_brush(&mut self, brush: Arc<Brush>) {
+    pub fn set_brush(&mut self, brush: Arc<crate::parser::Brush>) {
         self.brush = brush;
     }
 
-    pub fn set_font(&mut self, font: Font) {
+    pub fn set_font(&mut self, font: Arc<crate::parser::Font>) {
         self.font = font;
     }
 
-    pub fn set_pen(&mut self, pen: Pen) {
+    pub fn set_pen(&mut self, pen: crate::parser::Pen) {
         self.pen = pen;
     }
 }

@@ -19,11 +19,12 @@
 )]
 #[repr(u16)]
 pub enum VerticalTextAlignmentMode {
-    /// The reference point MUST be on the top edge of the bounding rectangle.
+    /// This value 0x0000 has multiple meanings:
+    /// - The reference point MUST be on the top edge of the bounding rectangle
+    ///   `VTA_TOP = 0x0000`.
+    /// - The reference point MUST be on the right edge of the bounding
+    ///   rectangle `VTA_RIGHT = 0x0000`.
     VTA_TOP = 0x0000,
-    /// The reference point MUST be on the right edge of the bounding
-    /// rectangle.
-    // VTA_RIGHT = 0x0000,
     /// The reference point MUST be on the bottom edge of the bounding
     /// rectangle.
     VTA_BOTTOM = 0x0002,

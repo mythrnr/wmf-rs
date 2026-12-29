@@ -11,13 +11,13 @@ pub enum Brush {
         color_ref: crate::parser::ColorRef,
         brush_hatch: crate::parser::HatchStyle,
     },
+    Null,
     Pattern {
         brush_hatch: crate::parser::Bitmap16,
     },
     Solid {
         color_ref: crate::parser::ColorRef,
     },
-    Null,
 }
 
 impl Brush {
@@ -29,53 +29,72 @@ impl Brush {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        let (style, mut consumed_bytes) =
-            crate::parser::BrushStyle::parse(buf)?;
+        use crate::parser::records::{discard_bytes, read_with};
+
+        /// The size of the ColorRef field, which SHOULD be ignored if the
+        /// brush has no color.
+        const COLOR_REF_SIZE: usize = size_of::<crate::parser::ColorRef>();
+
+        let mut consumed_bytes: usize = 0;
+        let style = read_with(
+            buf,
+            &mut consumed_bytes,
+            crate::parser::BrushStyle::parse,
+        )?;
         let v = match style {
             crate::parser::BrushStyle::BS_DIBPATTERNPT => {
                 use crate::parser::DeviceIndependentBitmap;
 
-                let (color_usage, c) = crate::parser::ColorUsage::parse(buf)?;
-                consumed_bytes += c;
-
-                let (brush_hatch, c) =
+                let color_usage = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::ColorUsage::parse,
+                )?;
+                let brush_hatch = read_with(buf, &mut consumed_bytes, |b| {
                     DeviceIndependentBitmap::parse_with_color_usage(
-                        buf,
+                        b,
                         color_usage,
-                    )?;
-                consumed_bytes += c;
+                    )
+                })?;
 
                 Self::DIBPatternPT { color_usage, brush_hatch }
             }
             crate::parser::BrushStyle::BS_HATCHED => {
-                let (color_ref, c) = crate::parser::ColorRef::parse(buf)?;
-                consumed_bytes += c;
-
-                let (brush_hatch, c) = crate::parser::HatchStyle::parse(buf)?;
-                consumed_bytes += c;
+                let color_ref = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::ColorRef::parse,
+                )?;
+                let brush_hatch = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::HatchStyle::parse,
+                )?;
 
                 Self::Hatched { color_ref, brush_hatch }
             }
             crate::parser::BrushStyle::BS_PATTERN => {
-                // SHOULD be ignored.
-                let (_, c) = crate::parser::read::<R, 4>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, COLOR_REF_SIZE)?;
 
-                let (brush_hatch, c) = crate::parser::Bitmap16::parse(buf)?;
-                consumed_bytes += c;
+                let brush_hatch = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::Bitmap16::parse,
+                )?;
 
                 Self::Pattern { brush_hatch }
             }
             crate::parser::BrushStyle::BS_SOLID => {
-                let (color_ref, c) = crate::parser::ColorRef::parse(buf)?;
-                consumed_bytes += c;
+                let color_ref = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::ColorRef::parse,
+                )?;
 
                 Self::Solid { color_ref }
             }
             crate::parser::BrushStyle::BS_NULL => {
-                // SHOULD be ignored.
-                let (_, c) = crate::parser::read::<R, 4>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, COLOR_REF_SIZE)?;
 
                 Self::Null
             }
@@ -136,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_truncated_returns_err() {
+    fn parse_truncated() {
         let data = 0x0000_u16.to_le_bytes(); // BS_SOLID with no color
         let mut reader = &data[..];
         assert!(Brush::parse(&mut reader).is_err());

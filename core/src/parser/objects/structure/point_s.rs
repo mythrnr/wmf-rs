@@ -18,11 +18,9 @@ impl PointS {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         let mut consumed_bytes: usize = 0;
-        let x = read_field(buf, &mut consumed_bytes)?;
-        let y = read_field(buf, &mut consumed_bytes)?;
+        let x = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
+        let y = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
 
         Ok((Self { x, y }, consumed_bytes))
     }
@@ -33,36 +31,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_positive() {
-        let data = [100_i16.to_le_bytes(), 200_i16.to_le_bytes()].concat();
-        let mut reader = &data[..];
-        let (point, consumed) = PointS::parse(&mut reader).unwrap();
-        assert_eq!(point.x, 100);
-        assert_eq!(point.y, 200);
-        assert_eq!(consumed, 4);
+    fn parse_reads_both_coordinates() {
+        for (x, y) in [(100_i16, 200_i16), (-50, -100), (0, 0)] {
+            let data = [x.to_le_bytes(), y.to_le_bytes()].concat();
+            let (point, consumed) = PointS::parse(&mut &data[..]).unwrap();
+
+            assert_eq!((point.x, point.y, consumed), (x, y, 4));
+        }
     }
 
     #[test]
-    fn parse_negative() {
-        let data = [(-50_i16).to_le_bytes(), (-100_i16).to_le_bytes()].concat();
-        let mut reader = &data[..];
-        let (point, _) = PointS::parse(&mut reader).unwrap();
-        assert_eq!(point.x, -50);
-        assert_eq!(point.y, -100);
-    }
-
-    #[test]
-    fn parse_zero() {
-        let data = [0_i16.to_le_bytes(), 0_i16.to_le_bytes()].concat();
-        let mut reader = &data[..];
-        let (point, _) = PointS::parse(&mut reader).unwrap();
-        assert_eq!(point.x, 0);
-        assert_eq!(point.y, 0);
-    }
-
-    #[test]
-    fn parse_insufficient_buffer() {
-        let data = [100_i16.to_le_bytes()].concat();
+    fn parse_truncated() {
+        let data = 100_i16.to_le_bytes();
         let mut reader = &data[..];
         assert!(PointS::parse(&mut reader).is_err());
     }

@@ -18,11 +18,9 @@ impl SizeL {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         let mut consumed_bytes: usize = 0;
-        let cx = read_field(buf, &mut consumed_bytes)?;
-        let cy = read_field(buf, &mut consumed_bytes)?;
+        let cx = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
+        let cy = crate::parser::records::read_field(buf, &mut consumed_bytes)?;
 
         Ok((Self { cx, cy }, consumed_bytes))
     }

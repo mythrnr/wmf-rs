@@ -45,14 +45,7 @@ impl META_SETTEXTALIGN {
 
         let text_alignment_mode = read_field(buf, &mut record_size)?;
 
-        let reserved = if record_size.byte_count() > 8 {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-
-            record_size.consume(c);
-            Some(v)
-        } else {
-            None
-        };
+        let reserved = super::read_optional_reserved(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

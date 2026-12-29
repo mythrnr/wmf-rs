@@ -27,7 +27,6 @@ pub enum PaletteEntryFlag {
     /// palette. If there are no unused entries in the system palette, the
     /// color is matched normally. Once this color is in the system palette,
     /// colors in other logical palettes can be matched to this color.
-    /// PC_RESERVED = 0x01,
     PC_NOCOLLAPSE = 0x04,
 }
 

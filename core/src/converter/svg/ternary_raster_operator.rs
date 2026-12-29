@@ -1,12 +1,31 @@
-use crate::converter::{
-    svg::{document::Document, node::Node, util::url_string},
-    *,
+use crate::{
+    converter::svg::{document::Document, node::Node, util::url_string},
+    imports::*,
+    parser::{DeviceIndependentBitmap, TernaryRasterOperation},
 };
+
+enum Source {
+    Bitmap16(crate::parser::Bitmap16),
+    DeviceIndependentBitmap(DeviceIndependentBitmap),
+}
+
+impl Source {
+    /// Convert the source bitmap into a converter::Bitmap
+    fn into_bitmap(self) -> crate::converter::Bitmap {
+        match self {
+            Source::Bitmap16(data) => {
+                let bitmap = DeviceIndependentBitmap::from(data);
+                crate::converter::Bitmap::from(bitmap)
+            }
+            Source::DeviceIndependentBitmap(data) => {
+                crate::converter::Bitmap::from(data)
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
 pub enum TernaryRasterOperationError {
-    #[snafu(display("no brush specified: {cause}"))]
-    NoBrush { cause: String },
     #[snafu(display("no source bitmap specified: {cause}"))]
     NoSource { cause: String },
 }
@@ -17,26 +36,8 @@ pub struct TernaryRasterOperator {
     y: i16,
     height: i16,
     width: i16,
-    brush: Option<Arc<Brush>>,
+    brush: Arc<crate::parser::Brush>,
     source: Option<Source>,
-}
-
-enum Source {
-    Bitmap16(Bitmap16),
-    Bitmap(DeviceIndependentBitmap),
-}
-
-impl Source {
-    /// Convert the source bitmap into a converter::Bitmap
-    fn into_bitmap(self) -> Bitmap {
-        match self {
-            Source::Bitmap16(data) => {
-                let bitmap = crate::parser::DeviceIndependentBitmap::from(data);
-                crate::converter::Bitmap::from(bitmap)
-            }
-            Source::Bitmap(data) => Bitmap::from(data),
-        }
-    }
 }
 
 impl TernaryRasterOperator {
@@ -46,39 +47,81 @@ impl TernaryRasterOperator {
         y: i16,
         height: i16,
         width: i16,
+        brush: Arc<crate::parser::Brush>,
     ) -> Self {
-        Self { operation, x, y, height, width, brush: None, source: None }
+        Self { operation, x, y, height, width, brush, source: None }
+    }
+}
+
+impl TernaryRasterOperator {
+    /// Generate a black-filled rectangle
+    fn black_rect(&self) -> Node {
+        self.rect("black").set_string("stroke", "none")
     }
 
-    pub fn brush(mut self, brush: Arc<Brush>) -> Self {
-        self.brush = brush.into();
-        self
+    /// Blend a node with what is drawn below it
+    fn blended(node: Node, blend_mode: &str) -> Node {
+        node.set_string("style", format!("mix-blend-mode: {blend_mode};"))
     }
 
-    pub fn source_bitmap16(mut self, source: Bitmap16) -> Self {
-        self.source = Source::Bitmap16(source).into();
-        self
+    /// Add a color-inversion SVG filter to definitions and return the
+    /// reference to it
+    fn create_invert_filter(document: &mut Document) -> String {
+        let transfer = ["feFuncR", "feFuncG", "feFuncB"].into_iter().fold(
+            Node::new("feComponentTransfer"),
+            |transfer, channel| {
+                transfer.add(
+                    Node::new(channel)
+                        .set_string("type", "table")
+                        .set_string("tableValues", "1 0"),
+                )
+            },
+        );
+        let filter = Node::new("filter").add(transfer);
+
+        url_string(&document.define_with_id("rop_inv", filter))
     }
 
-    pub fn source_bitmap(mut self, source: DeviceIndependentBitmap) -> Self {
-        self.source = Source::Bitmap(source).into();
-        self
+    /// Generate an element that covers the destination
+    fn destination(&self, name: &'static str) -> Node {
+        Node::new(name)
+            .set("x", self.x)
+            .set("y", self.y)
+            .set("width", self.width)
+            .set("height", self.height)
+    }
+
+    /// Render inverted source composited with pattern, both
+    /// blended onto the destination. Used for operations like
+    /// PATPAINT (P | ~S | D).
+    fn inverted_source_with_pattern(
+        mut self,
+        document: &mut Document,
+        blend_mode: &str,
+    ) -> Node {
+        let source =
+            Self::blended(self.source_image_inverted(document), blend_mode);
+        let pattern = Self::blended(self.pattern_rect(document), blend_mode);
+
+        Node::new("g").add(source).add(pattern)
+    }
+
+    /// Generate a rectangle filled with the pattern brush
+    fn pattern_rect(&self, document: &mut Document) -> Node {
+        let fill = document.fill(&self.brush);
+
+        self.rect(fill)
+    }
+
+    fn rect(&self, fill: impl Into<Cow<'static, str>>) -> Node {
+        self.destination("rect").set_string("fill", fill)
     }
 
     pub fn run(
-        self,
+        mut self,
         document: &mut Document,
-        log_limit: &mut LogLimit,
+        log_limit: &mut crate::converter::log_limit::LogLimit,
     ) -> Result<Option<Node>, TernaryRasterOperationError> {
-        if self.operation.use_selected_brush() && self.brush.is_none() {
-            return Err(TernaryRasterOperationError::NoBrush {
-                cause: format!(
-                    "TernaryRasterOperation {:?} cannot access brush.",
-                    self.operation,
-                ),
-            });
-        }
-
         if self.operation.use_source() && self.source.is_none() {
             return Err(TernaryRasterOperationError::NoSource {
                 cause: format!(
@@ -132,12 +175,11 @@ impl TernaryRasterOperator {
             TernaryRasterOperation::DSTINVERT => {
                 // ~D: white rect + difference blend to
                 // invert the background
-                self.white_rect().set("style", "mix-blend-mode: difference;")
+                Self::blended(self.white_rect(), "difference")
             }
             TernaryRasterOperation::PATINVERT => {
                 // P ^ D: pattern + difference blend
-                self.pattern_rect(document)
-                    .set("style", "mix-blend-mode: difference;")
+                Self::blended(self.pattern_rect(document), "difference")
             }
             TernaryRasterOperation::MERGECOPY => {
                 // P & S: overlay pattern on source with
@@ -146,8 +188,7 @@ impl TernaryRasterOperator {
             }
             TernaryRasterOperation::MERGEPAINT => {
                 // ~S | D: inverted source + screen blend
-                let img = self.source_image_inverted(document);
-                img.set("style", "mix-blend-mode: screen;")
+                Self::blended(self.source_image_inverted(document), "screen")
             }
             TernaryRasterOperation::PATPAINT => {
                 // P | ~S | D: combine inverted source and
@@ -156,9 +197,8 @@ impl TernaryRasterOperator {
             }
             TernaryRasterOperation::PN => {
                 // ~P: inverted pattern
-                let filter_id = Self::create_invert_filter(document);
-                self.pattern_rect(document)
-                    .set("filter", url_string(format!("#{filter_id}").as_str()))
+                let filter = Self::create_invert_filter(document);
+                self.pattern_rect(document).set_string("filter", filter)
             }
             operation => {
                 if log_limit.allow() {
@@ -175,65 +215,33 @@ impl TernaryRasterOperator {
         Ok(Some(result))
     }
 
-    /// Generate a black-filled rectangle
-    fn black_rect(&self) -> Node {
-        Node::new("rect")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("stroke", "none")
-            .set("fill", "black")
+    pub fn source_bitmap(mut self, source: DeviceIndependentBitmap) -> Self {
+        self.source = Source::DeviceIndependentBitmap(source).into();
+        self
     }
 
-    /// Generate a white-filled rectangle
-    fn white_rect(&self) -> Node {
-        Node::new("rect")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("stroke", "none")
-            .set("fill", "white")
+    pub fn source_bitmap16(mut self, source: crate::parser::Bitmap16) -> Self {
+        self.source = Source::Bitmap16(source).into();
+        self
     }
 
     /// Render the source bitmap as an image
-    fn source_image(self) -> Node {
-        let bitmap = self.source.unwrap().into_bitmap();
+    fn source_image(&mut self) -> Node {
+        let bitmap = self.source.take().unwrap().into_bitmap();
 
-        Node::new("image")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("href", bitmap.as_data_url())
-    }
-
-    /// Render the source bitmap with color inversion
-    fn source_image_inverted(self, document: &mut Document) -> Node {
-        let filter_id = Self::create_invert_filter(document);
-        let bitmap = self.source.unwrap().into_bitmap();
-
-        Node::new("image")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("href", bitmap.as_data_url())
-            .set("filter", url_string(format!("#{filter_id}").as_str()))
+        self.destination("image").set_string("href", bitmap.as_data_url())
     }
 
     /// Render the source bitmap with a blend mode
-    fn source_image_blended(self, blend_mode: &str) -> Node {
-        let bitmap = self.source.unwrap().into_bitmap();
+    fn source_image_blended(mut self, blend_mode: &str) -> Node {
+        Self::blended(self.source_image(), blend_mode)
+    }
 
-        Node::new("image")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("href", bitmap.as_data_url())
-            .set("style", format!("mix-blend-mode: {blend_mode};"))
+    /// Render the source bitmap with color inversion
+    fn source_image_inverted(&mut self, document: &mut Document) -> Node {
+        let filter = Self::create_invert_filter(document);
+
+        self.source_image().set_string("filter", filter)
     }
 
     /// Render source image composited with pattern using the
@@ -245,84 +253,19 @@ impl TernaryRasterOperator {
         blend_mode: &str,
     ) -> Node {
         let pattern = self.pattern_rect(document);
-        let bitmap = self.source.unwrap().into_bitmap();
-        let source = Node::new("image")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("href", bitmap.as_data_url())
-            .set("style", format!("mix-blend-mode: {blend_mode};"));
+        let source = self.source_image_blended(blend_mode);
 
         // Isolate the group so the blend mode only applies
         // between the source and the pattern, not the
         // destination underneath.
         Node::new("g")
-            .set("style", "isolation: isolate;")
+            .set_string("style", "isolation: isolate;")
             .add(pattern)
             .add(source)
     }
 
-    /// Render inverted source composited with pattern, both
-    /// blended onto the destination. Used for operations like
-    /// PATPAINT (P | ~S | D).
-    fn inverted_source_with_pattern(
-        self,
-        document: &mut Document,
-        blend_mode: &str,
-    ) -> Node {
-        let filter_id = Self::create_invert_filter(document);
-        let pattern = self
-            .pattern_rect(document)
-            .set("style", format!("mix-blend-mode: {blend_mode};"));
-        let bitmap = self.source.unwrap().into_bitmap();
-        let source = Node::new("image")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("href", bitmap.as_data_url())
-            .set("filter", url_string(format!("#{filter_id}").as_str()))
-            .set("style", format!("mix-blend-mode: {blend_mode};"));
-
-        Node::new("g").add(source).add(pattern)
-    }
-
-    /// Generate a rectangle filled with the pattern brush
-    fn pattern_rect(&self, document: &mut Document) -> Node {
-        let fill = document.fill(self.brush.as_ref().unwrap());
-
-        Node::new("rect")
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
-            .set("fill", fill)
-    }
-
-    /// Add a color-inversion SVG filter to definitions and return its ID
-    fn create_invert_filter(document: &mut Document) -> String {
-        let id = document.next_id("rop_inv");
-        let filter = Node::new("filter").set("id", id.as_str()).add(
-            Node::new("feComponentTransfer")
-                .add(
-                    Node::new("feFuncR")
-                        .set("type", "table")
-                        .set("tableValues", "1 0"),
-                )
-                .add(
-                    Node::new("feFuncG")
-                        .set("type", "table")
-                        .set("tableValues", "1 0"),
-                )
-                .add(
-                    Node::new("feFuncB")
-                        .set("type", "table")
-                        .set("tableValues", "1 0"),
-                ),
-        );
-
-        document.define(&filter);
-        id
+    /// Generate a white-filled rectangle
+    fn white_rect(&self) -> Node {
+        self.rect("white").set_string("stroke", "none")
     }
 }

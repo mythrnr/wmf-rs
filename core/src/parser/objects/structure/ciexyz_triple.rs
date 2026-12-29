@@ -22,12 +22,12 @@ impl CIEXYZTriple {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        let ((red, red_bytes), (green, green_bytes), (blue, blue_bytes)) = (
-            crate::parser::CIEXYZ::parse(buf)?,
-            crate::parser::CIEXYZ::parse(buf)?,
-            crate::parser::CIEXYZ::parse(buf)?,
-        );
-        let consumed_bytes = red_bytes + green_bytes + blue_bytes;
+        use crate::parser::{CIEXYZ, records::read_with};
+
+        let mut consumed_bytes: usize = 0;
+        let red = read_with(buf, &mut consumed_bytes, CIEXYZ::parse)?;
+        let green = read_with(buf, &mut consumed_bytes, CIEXYZ::parse)?;
+        let blue = read_with(buf, &mut consumed_bytes, CIEXYZ::parse)?;
 
         Ok((Self { red, green, blue }, consumed_bytes))
     }

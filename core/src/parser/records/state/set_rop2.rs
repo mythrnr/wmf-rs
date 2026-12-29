@@ -37,27 +37,18 @@ impl META_SETROP2 {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_SETROP2,
         )?;
 
-        let draw_mode = read_with(
+        let draw_mode = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::BinaryRasterOperation::parse,
         )?;
 
-        let reserved = if record_size.byte_count() > 8 {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-
-            record_size.consume(c);
-            Some(v)
-        } else {
-            None
-        };
+        let reserved = super::read_optional_reserved(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

@@ -1,4 +1,4 @@
-use crate::{imports::*, parser::*};
+use crate::imports::*;
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
 pub enum PlayError {
@@ -32,7 +32,7 @@ macro_rules! default_record_handlers {
             fn $name(
                 self,
                 _record_number: usize,
-                _record: $record,
+                _record: crate::parser::$record,
             ) -> Result<Self, PlayError> {
                 debug!(concat!(
                     stringify!($record),
@@ -51,115 +51,79 @@ macro_rules! default_record_handlers {
 /// as skipped at the debug level and returns the player unchanged, so an
 /// implementation overrides only the records its output format supports.
 pub trait Player: Sized {
-    /// Call after converting to write output.
-    fn generate(self) -> Result<Vec<u8>, PlayError>;
-
-    // .
-    // .
-    // Functions to handle Bitmap Record
-    // .
-    // .
     default_record_handlers! {
-        bit_blt: META_BITBLT,
-        device_independent_bitmap_bit_blt: META_DIBBITBLT,
-        device_independent_bitmap_stretch_blt: META_DIBSTRETCHBLT,
-        set_device_independent_bitmap_to_dev: META_SETDIBTODEV,
-        stretch_blt: META_STRETCHBLT,
-        stretch_device_independent_bitmap: META_STRETCHDIB,
-    }
-
-    // .
-    // .
-    // Functions to handle Control Record
-    // .
-    // .
-    default_record_handlers! {
-        eof: META_EOF,
-    }
-
-    /// Render [`MetafileHeader`](crate::parser::MetafileHeader) record.
-    fn header(
-        self,
-        record_number: usize,
-        header: MetafileHeader,
-    ) -> Result<Self, PlayError>;
-
-    // .
-    // .
-    // Functions to handle Drawing Record
-    // .
-    // .
-    default_record_handlers! {
+        animate_palette: META_ANIMATEPALETTE,
         arc: META_ARC,
+        bit_blt: META_BITBLT,
         chord: META_CHORD,
-        ellipse: META_ELLIPSE,
-        ext_flood_fill: META_EXTFLOODFILL,
-        ext_text_out: META_EXTTEXTOUT,
-        fill_region: META_FILLREGION,
-        flood_fill: META_FLOODFILL,
-        frame_region: META_FRAMEREGION,
-        invert_region: META_INVERTREGION,
-        line_to: META_LINETO,
-        paint_region: META_PAINTREGION,
-        pat_blt: META_PATBLT,
-        pie: META_PIE,
-        polyline: META_POLYLINE,
-        polygon: META_POLYGON,
-        poly_polygon: META_POLYPOLYGON,
-        rectangle: META_RECTANGLE,
-        round_rect: META_ROUNDRECT,
-        set_pixel: META_SETPIXEL,
-        text_out: META_TEXTOUT,
-    }
-
-    // .
-    // .
-    // Functions to handle Object Record
-    // .
-    // .
-    default_record_handlers! {
         create_brush_indirect: META_CREATEBRUSHINDIRECT,
+        create_device_independent_bitmap_pattern_brush:
+            META_DIBCREATEPATTERNBRUSH,
         create_font_indirect: META_CREATEFONTINDIRECT,
         create_palette: META_CREATEPALETTE,
         create_pattern_brush: META_CREATEPATTERNBRUSH,
         create_pen_indirect: META_CREATEPENINDIRECT,
         create_region: META_CREATEREGION,
         delete_object: META_DELETEOBJECT,
-        create_device_independent_bitmap_pattern_brush:
-            META_DIBCREATEPATTERNBRUSH,
-        select_clip_region: META_SELECTCLIPREGION,
-        select_object: META_SELECTOBJECT,
-        select_palette: META_SELECTPALETTE,
+        device_independent_bitmap_bit_blt: META_DIBBITBLT,
+        device_independent_bitmap_stretch_blt: META_DIBSTRETCHBLT,
+        ellipse: META_ELLIPSE,
+        eof: META_EOF,
+        escape: META_ESCAPE,
+        exclude_clip_rect: META_EXCLUDECLIPRECT,
+        ext_flood_fill: META_EXTFLOODFILL,
+        ext_text_out: META_EXTTEXTOUT,
+        fill_region: META_FILLREGION,
+        flood_fill: META_FLOODFILL,
+        frame_region: META_FRAMEREGION,
     }
 
-    // .
-    // .
-    // Functions to handle State Record
-    // .
-    // .
+    /// Call after converting to write output.
+    fn generate(self) -> Result<Vec<u8>, PlayError>;
+
+    /// Render [`MetafileHeader`](crate::parser::MetafileHeader) record.
+    fn header(
+        self,
+        record_number: usize,
+        header: crate::parser::MetafileHeader,
+    ) -> Result<Self, PlayError>;
+
     default_record_handlers! {
-        animate_palette: META_ANIMATEPALETTE,
-        exclude_clip_rect: META_EXCLUDECLIPRECT,
         intersect_clip_rect: META_INTERSECTCLIPRECT,
+        invert_region: META_INVERTREGION,
+        line_to: META_LINETO,
         move_to: META_MOVETO,
         offset_clip_region: META_OFFSETCLIPRGN,
         offset_viewport_origin: META_OFFSETVIEWPORTORG,
         offset_window_origin: META_OFFSETWINDOWORG,
+        paint_region: META_PAINTREGION,
+        pat_blt: META_PATBLT,
+        pie: META_PIE,
+        poly_polygon: META_POLYPOLYGON,
+        polygon: META_POLYGON,
+        polyline: META_POLYLINE,
         realize_palette: META_REALIZEPALETTE,
+        rectangle: META_RECTANGLE,
         resize_palette: META_RESIZEPALETTE,
         restore_device_context: META_RESTOREDC,
+        round_rect: META_ROUNDRECT,
         save_device_context: META_SAVEDC,
         scale_viewport_ext: META_SCALEVIEWPORTEXT,
         scale_window_ext: META_SCALEWINDOWEXT,
+        select_clip_region: META_SELECTCLIPREGION,
+        select_object: META_SELECTOBJECT,
+        select_palette: META_SELECTPALETTE,
         set_bk_color: META_SETBKCOLOR,
         set_bk_mode: META_SETBKMODE,
+        set_device_independent_bitmap_to_dev: META_SETDIBTODEV,
         set_layout: META_SETLAYOUT,
         set_map_mode: META_SETMAPMODE,
         set_mapper_flags: META_SETMAPPERFLAGS,
         set_pal_entries: META_SETPALENTRIES,
+        set_pixel: META_SETPIXEL,
         set_polyfill_mode: META_SETPOLYFILLMODE,
-        set_relabs: META_SETRELABS,
         set_raster_operation: META_SETROP2,
+        set_relabs: META_SETRELABS,
         set_stretch_blt_mode: META_SETSTRETCHBLTMODE,
         set_text_align: META_SETTEXTALIGN,
         set_text_char_extra: META_SETTEXTCHAREXTRA,
@@ -169,21 +133,15 @@ pub trait Player: Sized {
         set_viewport_origin: META_SETVIEWPORTORG,
         set_window_ext: META_SETWINDOWEXT,
         set_window_origin: META_SETWINDOWORG,
-    }
-
-    // .
-    // .
-    // Functions to handle Escape Record
-    // .
-    // .
-    default_record_handlers! {
-        escape: META_ESCAPE,
+        stretch_blt: META_STRETCHBLT,
+        stretch_device_independent_bitmap: META_STRETCHDIB,
+        text_out: META_TEXTOUT,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{imports::*, parser::*};
+    use crate::imports::*;
 
     /// Implements only the required functions. Compiling this type proves
     /// that every record handler has a default implementation.
@@ -197,7 +155,7 @@ mod tests {
         fn header(
             self,
             _record_number: usize,
-            _header: MetafileHeader,
+            _header: crate::parser::MetafileHeader,
         ) -> Result<Self, super::PlayError> {
             Ok(self)
         }
@@ -205,7 +163,10 @@ mod tests {
 
     /// Encode one record as it appears in a WMF stream: RecordSize in
     /// words, RecordFunction, then the 16-bit payload values.
-    fn record(record_type: RecordType, payload: &[i16]) -> Vec<u8> {
+    fn record(
+        record_type: crate::parser::RecordType,
+        payload: &[i16],
+    ) -> Vec<u8> {
         let word_count = payload.len() as u32 + 3;
         let mut data = Vec::new();
         data.extend_from_slice(&word_count.to_le_bytes());
@@ -239,43 +200,49 @@ mod tests {
     #[test]
     fn default_handlers_complete_conversion() {
         struct TestCase {
-            record_type: RecordType,
+            record_type: crate::parser::RecordType,
             payload: &'static [i16],
         }
 
-        // One record per category (control, drawing, object, state) that
+        // Records of every category (control, drawing, object, state) that
         // the NullPlayer must survive on default handlers alone.
         let records = [
-            TestCase { record_type: RecordType::META_SAVEDC, payload: &[] },
             TestCase {
-                record_type: RecordType::META_SETWINDOWEXT,
+                record_type: crate::parser::RecordType::META_SAVEDC,
+                payload: &[],
+            },
+            TestCase {
+                record_type: crate::parser::RecordType::META_SETWINDOWEXT,
                 payload: &[200, 200],
             },
             TestCase {
-                record_type: RecordType::META_MOVETO,
+                record_type: crate::parser::RecordType::META_MOVETO,
                 payload: &[10, 10],
             },
             TestCase {
-                record_type: RecordType::META_LINETO,
+                record_type: crate::parser::RecordType::META_LINETO,
                 payload: &[20, 30],
             },
             TestCase {
-                record_type: RecordType::META_RECTANGLE,
+                record_type: crate::parser::RecordType::META_RECTANGLE,
                 payload: &[100, 100, 10, 10],
             },
             TestCase {
-                record_type: RecordType::META_SELECTOBJECT,
+                record_type: crate::parser::RecordType::META_SELECTOBJECT,
                 payload: &[0],
             },
             TestCase {
-                record_type: RecordType::META_DELETEOBJECT,
+                record_type: crate::parser::RecordType::META_DELETEOBJECT,
                 payload: &[0],
             },
             TestCase {
-                record_type: RecordType::META_RESTOREDC,
+                record_type: crate::parser::RecordType::META_RESTOREDC,
                 payload: &[-1],
             },
-            TestCase { record_type: RecordType::META_EOF, payload: &[] },
+            TestCase {
+                record_type: crate::parser::RecordType::META_EOF,
+                payload: &[],
+            },
         ];
 
         let mut data = standard_header();
@@ -296,21 +263,21 @@ mod tests {
         use super::Player;
 
         NullPlayer
-            .save_device_context(1, META_SAVEDC {
-                record_size: RecordSize::from_raw(0),
+            .save_device_context(1, crate::parser::META_SAVEDC {
+                record_size: crate::parser::RecordSize::from_raw(0),
                 record_function: 0,
             })
             .and_then(|player| {
-                player.line_to(2, META_LINETO {
-                    record_size: RecordSize::from_raw(0),
+                player.line_to(2, crate::parser::META_LINETO {
+                    record_size: crate::parser::RecordSize::from_raw(0),
                     record_function: 0,
                     y: 10,
                     x: 20,
                 })
             })
             .and_then(|player| {
-                player.eof(3, META_EOF {
-                    record_size: RecordSize::from_raw(0),
+                player.eof(3, crate::parser::META_EOF {
+                    record_size: crate::parser::RecordSize::from_raw(0),
                     record_function: 0,
                 })
             })

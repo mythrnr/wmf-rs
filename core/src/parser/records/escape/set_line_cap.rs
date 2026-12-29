@@ -1,7 +1,5 @@
 impl crate::parser::META_ESCAPE {
-    pub(in crate::parser::records::escape) fn parse_as_SETLINECAP<
-        R: crate::Read,
-    >(
+    pub(crate) fn parse_as_SETLINECAP<R: crate::Read>(
         buf: &mut R,
         mut record_size: crate::parser::RecordSize,
         record_function: u16,

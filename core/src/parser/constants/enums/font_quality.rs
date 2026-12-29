@@ -17,7 +17,7 @@ pub enum FontQuality {
     /// DRAFT_QUALITY can be used.
     DEFAULT_QUALITY = 0x00,
     /// Specifies that the character quality of the font is less important than
-    /// the matching of logical attribuetes. For rasterized fonts, scaling
+    /// the matching of logical attributes. For rasterized fonts, scaling
     /// SHOULD be enabled, which means that more font sizes are available.
     DRAFT_QUALITY = 0x01,
     /// Specifies that the character quality of the font is more important than

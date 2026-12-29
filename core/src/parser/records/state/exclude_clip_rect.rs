@@ -16,7 +16,7 @@ pub struct META_EXCLUDECLIPRECT {
     /// rectangle.
     pub bottom: i16,
     /// Right (2 bytes): A 16-bit signed integer that defines the x-coordinate,
-    /// in logical units, of the lower- right corner of the rectangle.
+    /// in logical units, of the lower-right corner of the rectangle.
     pub right: i16,
     /// Top (2 bytes): A 16-bit signed integer that defines the y-coordinate,
     /// in logical units, of the upper-left corner of the rectangle.
@@ -41,17 +41,15 @@ impl META_EXCLUDECLIPRECT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_EXCLUDECLIPRECT,
         )?;
 
-        let bottom = read_field(buf, &mut record_size)?;
-        let right = read_field(buf, &mut record_size)?;
-        let top = read_field(buf, &mut record_size)?;
-        let left = read_field(buf, &mut record_size)?;
+        let bottom = crate::parser::records::read_field(buf, &mut record_size)?;
+        let right = crate::parser::records::read_field(buf, &mut record_size)?;
+        let top = crate::parser::records::read_field(buf, &mut record_size)?;
+        let left = crate::parser::records::read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

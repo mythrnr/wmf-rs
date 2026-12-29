@@ -35,7 +35,7 @@ impl META_SETLAYOUT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
+        use crate::parser::records::{read_array, read_with};
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -44,8 +44,7 @@ impl META_SETLAYOUT {
 
         let layout =
             read_with(buf, &mut record_size, crate::parser::Layout::parse)?;
-        let (reserved, reserved_bytes) = crate::parser::read::<R, 2>(buf)?;
-        record_size.consume(reserved_bytes);
+        let reserved = read_array(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

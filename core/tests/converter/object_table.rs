@@ -1,7 +1,4 @@
-use super::{
-    BLUE, GREEN, RED, create_brush, create_pattern_brush, create_region,
-    delete, draw, record, rect_attributes, select, wmf,
-};
+use super::{create_brush, delete, select};
 
 const META_RESTOREDC: u16 = 0x0127;
 const META_SAVEDC: u16 = 0x001E;
@@ -11,15 +8,15 @@ const ALTERNATE: i16 = 1;
 const WINDING: i16 = 2;
 
 fn restore(saved_dc: i16) -> Vec<u8> {
-    record(META_RESTOREDC, &[saved_dc])
+    super::record(META_RESTOREDC, &[saved_dc])
 }
 
 fn save() -> Vec<u8> {
-    record(META_SAVEDC, &[])
+    super::record(META_SAVEDC, &[])
 }
 
 fn set_poly_fill_mode(mode: i16) -> Vec<u8> {
-    record(META_SETPOLYFILLMODE, &[mode])
+    super::record(META_SETPOLYFILLMODE, &[mode])
 }
 
 #[test]
@@ -36,19 +33,19 @@ fn objects_are_looked_up_by_slot() {
             desc: "A new object takes the lowest free slot",
             number_of_objects: 3,
             records: vec![
-                create_brush(RED),
-                create_brush(RED),
-                create_brush(RED),
+                create_brush(super::RED),
+                create_brush(super::RED),
+                create_brush(super::RED),
                 delete(2),
                 delete(0),
-                create_brush(GREEN),
-                create_brush(BLUE),
+                create_brush(super::GREEN),
+                create_brush(super::BLUE),
                 select(0),
-                draw(),
+                super::draw(),
                 select(1),
-                draw(),
+                super::draw(),
                 select(2),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#007F00", "#FF0000", "#0000FF"],
         },
@@ -56,10 +53,10 @@ fn objects_are_looked_up_by_slot() {
             desc: "A full table ignores new objects",
             number_of_objects: 1,
             records: vec![
-                create_brush(RED),
-                create_brush(GREEN),
+                create_brush(super::RED),
+                create_brush(super::GREEN),
                 select(0),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#FF0000"],
         },
@@ -67,16 +64,16 @@ fn objects_are_looked_up_by_slot() {
             desc: "Deleting twice or out of range frees nothing else",
             number_of_objects: 2,
             records: vec![
-                create_brush(RED),
+                create_brush(super::RED),
                 delete(5),
                 delete(0),
                 delete(0),
-                create_brush(GREEN),
-                create_brush(BLUE),
+                create_brush(super::GREEN),
+                create_brush(super::BLUE),
                 select(0),
-                draw(),
+                super::draw(),
                 select(1),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#007F00", "#0000FF"],
         },
@@ -85,12 +82,12 @@ fn objects_are_looked_up_by_slot() {
             number_of_objects: 2,
             records: vec![
                 delete(1),
-                create_brush(RED),
-                create_brush(GREEN),
+                create_brush(super::RED),
+                create_brush(super::GREEN),
                 select(0),
-                draw(),
+                super::draw(),
                 select(1),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#FF0000", "#007F00"],
         },
@@ -98,11 +95,11 @@ fn objects_are_looked_up_by_slot() {
             desc: "A selected object outlives its slot",
             number_of_objects: 1,
             records: vec![
-                create_brush(RED),
+                create_brush(super::RED),
                 select(0),
                 delete(0),
-                create_brush(GREEN),
-                draw(),
+                create_brush(super::GREEN),
+                super::draw(),
             ],
             expected_fills: &["#FF0000"],
         },
@@ -111,10 +108,10 @@ fn objects_are_looked_up_by_slot() {
             number_of_objects: 1,
             records: vec![
                 save(),
-                create_brush(RED),
+                create_brush(super::RED),
                 restore(-1),
                 select(0),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#FF0000"],
         },
@@ -122,27 +119,27 @@ fn objects_are_looked_up_by_slot() {
             desc: "RESTOREDC does not bring back deleted objects",
             number_of_objects: 1,
             records: vec![
-                create_brush(RED),
+                create_brush(super::RED),
                 save(),
                 delete(0),
                 restore(-1),
-                create_brush(GREEN),
+                create_brush(super::GREEN),
                 select(0),
-                draw(),
+                super::draw(),
             ],
             expected_fills: &["#007F00"],
         },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let data = wmf(case.number_of_objects, &case.records);
+        let data = super::wmf(case.number_of_objects, &case.records);
         let svg = wmf_core::converter::convert_to_svg(data.as_slice())
             .unwrap_or_else(|err| {
                 panic!("case {i}: {}: conversion failed: {err}", case.desc)
             });
 
         assert_eq!(
-            rect_attributes(&svg, "fill"),
+            super::rect_attributes(&svg, "fill"),
             case.expected_fills,
             "case {i}: {}",
             case.desc,
@@ -162,12 +159,12 @@ fn selecting_an_empty_slot_fails() {
         TestCase { desc: "Out of range", records: vec![select(9)] },
         TestCase {
             desc: "Deleted",
-            records: vec![create_brush(RED), delete(0), select(0)],
+            records: vec![create_brush(super::RED), delete(0), select(0)],
         },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let data = wmf(2, &case.records);
+        let data = super::wmf(2, &case.records);
         let result = wmf_core::converter::convert_to_svg(data.as_slice());
 
         assert!(
@@ -227,17 +224,17 @@ fn restore_dc_selects_the_saved_state() {
     for (i, case) in cases.iter().enumerate() {
         let mut records = setup.to_vec();
         for saved_dc in &case.restore {
-            records.extend([restore(*saved_dc), draw()]);
+            records.extend([restore(*saved_dc), super::draw()]);
         }
 
-        let data = wmf(0, &records);
+        let data = super::wmf(0, &records);
         let svg = wmf_core::converter::convert_to_svg(data.as_slice())
             .unwrap_or_else(|err| {
                 panic!("case {i}: {}: conversion failed: {err}", case.desc)
             });
 
         assert_eq!(
-            rect_attributes(&svg, "fill-rule"),
+            super::rect_attributes(&svg, "fill-rule"),
             case.expected_rules,
             "case {i}: {}",
             case.desc,
@@ -251,7 +248,7 @@ fn save_dc_depth_is_limited() {
     let max = usize::from(i16::MAX.unsigned_abs());
 
     for (count, converts) in [(max, true), (max + 1, false)] {
-        let data = wmf(0, &vec![save(); count]);
+        let data = super::wmf(0, &vec![save(); count]);
         let result = wmf_core::converter::convert_to_svg(data.as_slice());
 
         assert_eq!(result.is_ok(), converts, "{count} states: {result:?}");
@@ -287,13 +284,13 @@ fn small_records_do_not_copy_objects() {
         TestCase {
             desc: "SELECTOBJECT of a pattern brush",
             number_of_objects: 1,
-            setup: vec![create_pattern_brush(100, 0)],
+            setup: vec![super::create_pattern_brush(100, 0)],
             repeated: vec![select(0)],
         },
         TestCase {
             desc: "SELECTOBJECT of a region",
             number_of_objects: 1,
-            setup: vec![create_region(10_000)],
+            setup: vec![super::create_region(10_000)],
             repeated: vec![select(0)],
         },
     ];
@@ -305,7 +302,7 @@ fn small_records_do_not_copy_objects() {
                 records.extend(case.repeated.iter().cloned());
             }
 
-            let data = wmf(case.number_of_objects, &records);
+            let data = super::wmf(case.number_of_objects, &records);
             let (result, heap) = crate::allocation::measure(|| {
                 wmf_core::converter::convert_to_svg(data.as_slice())
             });

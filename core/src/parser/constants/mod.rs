@@ -7,19 +7,7 @@ pub use self::{enums::*, flags::*};
 
 #[rustfmt::skip]
 macro_rules! impl_parser {
-    ($t:ident,u8) => {
-        $crate::parser::constants::impl_parser!(_, $t, u8, 1, 4);
-    };
-    ($t:ident,u16) => {
-        $crate::parser::constants::impl_parser!(_, $t, u16, 2, 6);
-    };
-    ($t:ident,u32) => {
-        $crate::parser::constants::impl_parser!(_, $t, u32, 4, 10);
-    };
-    ($t:ident,i32) => {
-        $crate::parser::constants::impl_parser!(_, $t, i32, 4, 10);
-    };
-    (_, $t:ident, $raw:ty, $size:expr, $digits:expr) => {
+    ($t:ident, $raw:ty) => {
         impl $t {
             #[cfg_attr(feature = "tracing", ::tracing::instrument(
                 level = tracing::Level::TRACE,
@@ -37,9 +25,12 @@ macro_rules! impl_parser {
                             ::core::concat!(
                                 "unexpected value as ",
                                 ::core::stringify!($t),
-                                ": {:#0", $digits, "X}",
+                                ": {:#0width$X}",
                             ),
-                            value
+                            value,
+                            width = $crate::parser::ParseError::hex_width(
+                                $crate::parser::ParseError::bits_of::<$raw>(),
+                            ),
                         )
                         .into(),
                     });
@@ -52,3 +43,39 @@ macro_rules! impl_parser {
 }
 
 use impl_parser;
+
+#[cfg(test)]
+mod tests {
+    use crate::imports::*;
+
+    #[test]
+    fn unknown_values_are_shown_with_all_digits() {
+        let bytes = [0xAB_u8, 0, 0, 0];
+
+        for (error, value) in [
+            (
+                crate::parser::CharacterSet::parse(&mut &bytes[..]).err(),
+                "CharacterSet: 0xAB",
+            ),
+            (
+                crate::parser::MapMode::parse(&mut &bytes[..]).err(),
+                "MapMode: 0x00AB",
+            ),
+            (
+                crate::parser::Compression::parse(&mut &bytes[..]).err(),
+                "Compression: 0x000000AB",
+            ),
+            (
+                crate::parser::PostScriptCap::parse(&mut &bytes[..]).err(),
+                "PostScriptCap: 0x000000AB",
+            ),
+        ] {
+            let message = error.expect("value must be unknown").to_string();
+
+            assert!(
+                message.ends_with(&format!("unexpected value as {value}")),
+                "{message}",
+            );
+        }
+    }
+}

@@ -6,7 +6,7 @@ pub struct PitchAndFamily {
     /// Family (4 bits): A property of a font that describes its general
     /// appearance. This MUST be a value in the FamilyFont Enumeration.
     pub family: crate::parser::FamilyFont,
-    /// Pitch (2 bits): A property of a font that describes the pitch, of the
+    /// Pitch (2 bits): A property of a font that describes the pitch of the
     /// characters. This MUST be a value in the PitchFont Enumeration.
     pub pitch: crate::parser::PitchFont,
 }
@@ -26,8 +26,7 @@ impl PitchAndFamily {
         let byte: u8 = read_field(buf, &mut consumed_bytes)?;
 
         let family = byte >> 4;
-        let Some(family) = crate::parser::FamilyFont::from_repr(byte >> 4)
-        else {
+        let Some(family) = crate::parser::FamilyFont::from_repr(family) else {
             return Err(crate::parser::ParseError::UnexpectedEnumValue {
                 cause: format!("unexpected value as FamilyFont: {family:#04X}")
                     .into(),
@@ -57,35 +56,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_default_family_default_pitch() {
-        // family bits = 0x0 (FF_DONTCARE), pitch bits = 0 (DEFAULT_PITCH).
-        let data = [0x00];
-        let mut reader = &data[..];
-        let (pf, consumed) = PitchAndFamily::parse(&mut reader).unwrap();
-        assert!(matches!(pf.family, crate::parser::FamilyFont::FF_DONTCARE));
-        assert!(matches!(pf.pitch, crate::parser::PitchFont::DEFAULT_PITCH));
-        assert_eq!(consumed, 1);
-    }
+    fn parse_splits_family_and_pitch() {
+        use crate::parser::{FamilyFont, PitchFont};
 
-    #[test]
-    fn parse_roman_fixed() {
-        // family bits = 0x1 (FF_ROMAN), pitch bits = 0x1 (FIXED_PITCH).
-        let data = [0x11];
-        let mut reader = &data[..];
-        let (pf, _) = PitchAndFamily::parse(&mut reader).unwrap();
-        assert!(matches!(pf.family, crate::parser::FamilyFont::FF_ROMAN));
-        assert!(matches!(pf.pitch, crate::parser::PitchFont::FIXED_PITCH));
-    }
+        for (byte, family, pitch) in [
+            (0x00, FamilyFont::FF_DONTCARE, PitchFont::DEFAULT_PITCH),
+            (0x11, FamilyFont::FF_ROMAN, PitchFont::FIXED_PITCH),
+            // An unknown pitch falls back to the default.
+            (0x03, FamilyFont::FF_DONTCARE, PitchFont::DEFAULT_PITCH),
+        ] {
+            let (actual, consumed) =
+                PitchAndFamily::parse(&mut &[byte][..]).unwrap();
 
-    #[test]
-    fn parse_unknown_pitch_falls_back() {
-        // family = 0x0 (FF_DONTCARE), pitch bits = 0x3 (out of range).
-        // The parser must fall back to DEFAULT_PITCH per the comment in
-        // the impl, instead of erroring.
-        let data = [0x03];
-        let mut reader = &data[..];
-        let (pf, _) = PitchAndFamily::parse(&mut reader).unwrap();
-        assert!(matches!(pf.pitch, crate::parser::PitchFont::DEFAULT_PITCH));
+            assert_eq!(actual.family, family, "{byte:#04X}");
+            assert_eq!(actual.pitch, pitch, "{byte:#04X}");
+            assert_eq!(consumed, 1, "{byte:#04X}");
+        }
     }
 
     #[test]

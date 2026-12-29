@@ -1,5 +1,293 @@
 use crate::imports::*;
 
+/// The MS-WMF spec describes an optional `UndefinedSpace` slice between the
+/// color table and `aData`. Its length cannot be derived from the record,
+/// so this implementation never reads or stores those bytes; the field is
+/// intentionally absent here. If they ever need to surface for debugging,
+/// reintroduce them as `Option<Vec<u8>>` to make the "not parsed" state
+/// explicit instead of conflating it with an empty buffer.
+#[derive(Clone)]
+pub struct BitmapBuffer {
+    /// aData (variable): An array of bytes that define the image.
+    ///
+    /// The size and format of this data is determined by information in the
+    /// DIBHeaderInfo field. If it is a BitmapCoreHeader, the size in bytes
+    /// MUST be calculated as follows:
+    ///
+    /// ```text
+    /// (((Width * Planes * BitCount + 31) & ~31) / 8) * abs(Height)
+    /// ```
+    ///
+    /// This formula SHOULD also be used to calculate the size of aData when
+    /// DIBHeaderInfo is a BitmapInfoHeader Object, using values from that
+    /// object, but only if its Compression value is BI_RGB, BI_BITFIELDS, or
+    /// BI_CMYK.
+    ///
+    /// Otherwise, the size of aData MUST be the BitmapInfoHeader Object value
+    /// ImageSize.
+    pub a_data: Vec<u8>,
+}
+
+impl core::fmt::Debug for BitmapBuffer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BitmapBuffer")
+            .field("a_data", &crate::parser::DebugSize(self.a_data.len()))
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Colors {
+    Null,
+    PaletteIndices(Vec<u16>),
+    /// The color table, or the masks for red, green and blue if a
+    /// [`BitmapInfoHeaderInfo`](crate::parser::BitmapInfoHeaderInfo) specifies
+    /// `BI_BITFIELDS`. The fields of a mask are its bytes in file order.
+    RGBQuad(Vec<crate::parser::RGBQuad>),
+    RGBTriple(Vec<crate::parser::RGBTriple>),
+}
+
+impl Colors {
+    /// The number of colors has no upper limit when a pixel has 16 bits or
+    /// more, so it must not decide how much is reserved before reading.
+    const MAX_INITIAL_CAPACITY: usize = 256;
+
+    pub fn parse<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        if Self::begins_with_masks(dib_header_info) {
+            return Self::parse_color_masks(buf, color_usage, dib_header_info);
+        }
+
+        if matches!(
+            dib_header_info.bit_count(),
+            crate::parser::BitCount::BI_BITCOUNT_0
+        ) {
+            return Ok((Colors::Null, 0));
+        }
+
+        match dib_header_info {
+            crate::parser::BitmapInfoHeader::Core(_) => {
+                Self::parse_with_core_header(buf, color_usage, dib_header_info)
+            }
+            crate::parser::BitmapInfoHeader::Info(
+                crate::parser::BitmapInfoHeaderInfo { compression, .. },
+            )
+            | crate::parser::BitmapInfoHeader::V4(
+                crate::parser::BitmapInfoHeaderV4 { compression, .. },
+            )
+            | crate::parser::BitmapInfoHeader::V5(
+                crate::parser::BitmapInfoHeaderV5 { compression, .. },
+            ) => Self::parse_with_info_header(
+                buf,
+                color_usage,
+                dib_header_info,
+                *compression,
+            ),
+        }
+    }
+
+    /// Reads the masks for red, green and blue, and discards the color table
+    /// behind them, which only optimizes the colors of palette-based devices.
+    fn parse_color_masks<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        use crate::parser::records::read_field;
+
+        const MASK_COUNT: usize = 3;
+
+        let mut consumed_bytes: usize = 0;
+        let mut masks = Vec::with_capacity(MASK_COUNT);
+
+        for _ in 0..MASK_COUNT {
+            let mask: u32 = read_field(buf, &mut consumed_bytes)?;
+            // `RGBQuad::parse` would reject a mask that uses the highest byte.
+            let [blue, green, red, reserved] = mask.to_le_bytes();
+            masks.push(crate::parser::RGBQuad { blue, green, red, reserved });
+        }
+
+        consumed_bytes +=
+            Self::skip_color_table(buf, color_usage, dib_header_info)?;
+
+        Ok((Colors::RGBQuad(masks), consumed_bytes))
+    }
+
+    fn parse_with_core_header<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        // core header does not have color_used field.
+        if matches!(
+            dib_header_info.bit_count(),
+            crate::parser::BitCount::BI_BITCOUNT_5
+        ) {
+            return Ok((Colors::Null, 0));
+        }
+
+        if matches!(color_usage, crate::parser::ColorUsage::DIB_RGB_COLORS) {
+            return Self::parse_rgb_triples(
+                buf,
+                dib_header_info.color_used() as usize,
+            );
+        }
+
+        Self::parse_from_color_usage(buf, color_usage, dib_header_info)
+    }
+
+    fn parse_with_info_header<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+        compression: crate::parser::Compression,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        match (dib_header_info.bit_count(), compression) {
+            // `Colors::parse` short-circuits to `Colors::Null` for
+            // `BI_BITCOUNT_0`, so reaching here is an internal invariant
+            // violation rather than malformed input.
+            (crate::parser::BitCount::BI_BITCOUNT_0, _) => unreachable!(
+                "BI_BITCOUNT_0 must be handled by Colors::parse before \
+                 dispatching to parse_with_info_header"
+            ),
+            (
+                crate::parser::BitCount::BI_BITCOUNT_1
+                | crate::parser::BitCount::BI_BITCOUNT_2
+                | crate::parser::BitCount::BI_BITCOUNT_3,
+                _,
+            )
+            | (
+                crate::parser::BitCount::BI_BITCOUNT_4
+                | crate::parser::BitCount::BI_BITCOUNT_6,
+                crate::parser::Compression::BI_BITFIELDS,
+            ) => {
+                Self::parse_from_color_usage(buf, color_usage, dib_header_info)
+            }
+            (crate::parser::BitCount::BI_BITCOUNT_5, _)
+            | (
+                crate::parser::BitCount::BI_BITCOUNT_4
+                | crate::parser::BitCount::BI_BITCOUNT_6,
+                crate::parser::Compression::BI_RGB,
+            ) => {
+                let consumed_bytes =
+                    Self::skip_color_table(buf, color_usage, dib_header_info)?;
+
+                Ok((Colors::Null, consumed_bytes))
+            }
+            (
+                crate::parser::BitCount::BI_BITCOUNT_4
+                | crate::parser::BitCount::BI_BITCOUNT_6,
+                _,
+            ) => Ok((Colors::Null, 0)),
+        }
+    }
+
+    /// Reads the color table of a BitmapCoreHeader.
+    fn parse_rgb_triples<R: crate::Read>(
+        buf: &mut R,
+        colors_length: usize,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        let mut consumed_bytes: usize = 0;
+        let mut table =
+            Vec::with_capacity(colors_length.min(Self::MAX_INITIAL_CAPACITY));
+
+        for _ in 0..colors_length {
+            let v = crate::parser::records::read_with(
+                buf,
+                &mut consumed_bytes,
+                crate::parser::RGBTriple::parse,
+            )?;
+            table.push(v);
+        }
+
+        Ok((Colors::RGBTriple(table), consumed_bytes))
+    }
+
+    fn parse_from_color_usage<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<(Self, usize), crate::parser::ParseError> {
+        use crate::parser::records::{read_field, read_with};
+
+        let mut consumed_bytes: usize = 0;
+
+        match color_usage {
+            crate::parser::ColorUsage::DIB_RGB_COLORS => {
+                let colors_length = dib_header_info.color_used() as usize;
+                let mut table = Vec::with_capacity(
+                    colors_length.min(Self::MAX_INITIAL_CAPACITY),
+                );
+
+                for _ in 0..colors_length {
+                    let v = read_with(
+                        buf,
+                        &mut consumed_bytes,
+                        crate::parser::RGBQuad::parse,
+                    )?;
+                    table.push(v);
+                }
+
+                Ok((Colors::RGBQuad(table), consumed_bytes))
+            }
+            crate::parser::ColorUsage::DIB_PAL_COLORS => {
+                let colors_length = dib_header_info.color_used() as usize;
+                let mut table = Vec::with_capacity(
+                    colors_length.min(Self::MAX_INITIAL_CAPACITY),
+                );
+
+                for _ in 0..colors_length {
+                    let v = read_field(buf, &mut consumed_bytes)?;
+                    table.push(v);
+                }
+
+                Ok((Colors::PaletteIndices(table), consumed_bytes))
+            }
+            crate::parser::ColorUsage::DIB_PAL_INDICES => Ok((Colors::Null, 0)),
+        }
+    }
+}
+
+impl Colors {
+    /// Returns whether the masks for red, green and blue are stored between
+    /// the header and the color table.
+    ///
+    /// ColorUsed does not include them. The larger headers have fields for the
+    /// masks instead.
+    fn begins_with_masks(
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> bool {
+        matches!(
+            dib_header_info,
+            crate::parser::BitmapInfoHeader::Info(
+                crate::parser::BitmapInfoHeaderInfo {
+                    bit_count: crate::parser::BitCount::BI_BITCOUNT_4
+                        | crate::parser::BitCount::BI_BITCOUNT_6,
+                    compression: crate::parser::Compression::BI_BITFIELDS,
+                    ..
+                }
+            )
+        )
+    }
+
+    /// Reads the entries of the color table and discards the parsed
+    /// values, returning only the byte count. Used when the header asks
+    /// the parser to walk past a color table that the caller has no use
+    /// for (`BI_BITCOUNT_5`, `BI_RGB` and color mask paths).
+    fn skip_color_table<R: crate::Read>(
+        buf: &mut R,
+        color_usage: crate::parser::ColorUsage,
+        dib_header_info: &crate::parser::BitmapInfoHeader,
+    ) -> Result<usize, crate::parser::ParseError> {
+        let (_, consumed_bytes) =
+            Self::parse_from_color_usage(buf, color_usage, dib_header_info)?;
+        Ok(consumed_bytes)
+    }
+}
+
 /// The DeviceIndependentBitmap (DIB) Object defines an image in
 /// device-independent bitmap (DIB) format.
 #[derive(Clone, Debug)]
@@ -64,317 +352,114 @@ impl DeviceIndependentBitmap {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum Colors {
-    PaletteIndices(Vec<u16>),
-    /// The color table, or the masks for red, green and blue if a
-    /// [`BitmapInfoHeaderInfo`](crate::parser::BitmapInfoHeaderInfo) specifies
-    /// `BI_BITFIELDS`. The fields of a mask are its bytes in file order.
-    RGBQuad(Vec<crate::parser::RGBQuad>),
-    RGBTriple(Vec<crate::parser::RGBTriple>),
-    Null,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Colors {
-    pub fn parse<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        dib_header_info: &crate::parser::BitmapInfoHeader,
-    ) -> Result<(Self, usize), crate::parser::ParseError> {
-        if dib_header_info.is_followed_by_color_masks() {
-            return Self::parse_color_masks(buf, color_usage, dib_header_info);
+    /// Returns a header with 2 colors.
+    fn header(
+        header_size: u32,
+        bit_count: u16,
+        compression: crate::parser::Compression,
+    ) -> crate::parser::BitmapInfoHeader {
+        let mut data = Vec::new();
+        data.extend(header_size.to_le_bytes());
+        data.extend(1_i32.to_le_bytes());
+        data.extend(1_i32.to_le_bytes());
+        data.extend(1_u16.to_le_bytes());
+        data.extend(bit_count.to_le_bytes());
+        data.extend((compression as u32).to_le_bytes());
+        data.extend([0; 12]);
+        data.extend(2_u32.to_le_bytes());
+        data.resize(header_size as usize, 0);
+
+        crate::parser::BitmapInfoHeader::parse(&mut &data[..]).unwrap().0
+    }
+
+    #[test]
+    fn color_table_of_many_bits_is_only_skipped() {
+        use crate::parser::{
+            ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS},
+            Compression::{BI_BITFIELDS, BI_JPEG, BI_RGB},
+        };
+
+        const INFO: u32 = 40;
+        const V4: u32 = 108;
+
+        for (header_size, bit_count, compression, usage, colors, consumed) in [
+            (INFO, 16, BI_RGB, DIB_RGB_COLORS, 0, 8),
+            (INFO, 24, BI_RGB, DIB_RGB_COLORS, 0, 8),
+            (INFO, 32, BI_RGB, DIB_RGB_COLORS, 0, 8),
+            (INFO, 16, BI_RGB, DIB_PAL_COLORS, 0, 4),
+            (INFO, 24, BI_RGB, DIB_PAL_COLORS, 0, 4),
+            (INFO, 16, BI_JPEG, DIB_RGB_COLORS, 0, 0),
+            (INFO, 24, BI_JPEG, DIB_RGB_COLORS, 0, 8),
+            (INFO, 32, BI_JPEG, DIB_RGB_COLORS, 0, 0),
+            (INFO, 24, BI_BITFIELDS, DIB_RGB_COLORS, 0, 8),
+            (V4, 16, BI_BITFIELDS, DIB_RGB_COLORS, 2, 8),
+            (V4, 32, BI_BITFIELDS, DIB_RGB_COLORS, 2, 8),
+        ] {
+            let case = format!("{header_size} {bit_count} {compression:?}");
+            let header = header(header_size, bit_count, compression);
+            let (actual, actual_consumed) =
+                Colors::parse(&mut &[0; 32][..], usage, &header).unwrap();
+            let actual_colors = match actual {
+                Colors::RGBQuad(values) => values.len(),
+                Colors::Null => 0,
+                _ => panic!("{case}: unexpected colors"),
+            };
+
+            assert_eq!(actual_colors, colors, "{case}");
+            assert_eq!(actual_consumed, consumed, "{case}");
         }
+    }
 
-        if matches!(color_usage, crate::parser::ColorUsage::DIB_PAL_INDICES)
-            || matches!(
-                dib_header_info.bit_count(),
-                crate::parser::BitCount::BI_BITCOUNT_0
+    #[test]
+    fn palette_indices_have_no_color_table() {
+        const INFO: u32 = 40;
+        const V4: u32 = 108;
+
+        let core = |bit_count| {
+            crate::parser::BitmapInfoHeader::Core(
+                crate::parser::BitmapInfoHeaderCore {
+                    header_size: 12,
+                    width: 1,
+                    height: 1,
+                    planes: 1,
+                    bit_count,
+                },
             )
+        };
+
+        for (i, (header, masks, consumed)) in [
+            (core(crate::parser::BitCount::BI_BITCOUNT_3), 0, 0),
+            (core(crate::parser::BitCount::BI_BITCOUNT_5), 0, 0),
+            // 2 to the power of 32 colors do not fit into a u32.
+            (core(crate::parser::BitCount::BI_BITCOUNT_6), 0, 0),
+            (header(INFO, 8, crate::parser::Compression::BI_RGB), 0, 0),
+            (header(INFO, 16, crate::parser::Compression::BI_RGB), 0, 0),
+            (header(INFO, 24, crate::parser::Compression::BI_RGB), 0, 0),
+            (header(INFO, 16, crate::parser::Compression::BI_BITFIELDS), 3, 12),
+            (header(INFO, 32, crate::parser::Compression::BI_BITFIELDS), 3, 12),
+            (header(V4, 16, crate::parser::Compression::BI_BITFIELDS), 0, 0),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            return Ok((Colors::Null, 0));
+            let (actual, actual_consumed) = Colors::parse(
+                &mut &[0; 32][..],
+                crate::parser::ColorUsage::DIB_PAL_INDICES,
+                &header,
+            )
+            .unwrap();
+            let actual_masks = match actual {
+                Colors::RGBQuad(values) => values.len(),
+                Colors::Null => 0,
+                _ => panic!("case {i}: unexpected colors"),
+            };
+
+            assert_eq!(actual_masks, masks, "case {i}");
+            assert_eq!(actual_consumed, consumed, "case {i}");
         }
-
-        if matches!(
-            dib_header_info,
-            crate::parser::BitmapInfoHeader::Core { .. }
-        ) {
-            return Self::parse_with_core_header(
-                buf,
-                color_usage,
-                dib_header_info,
-            );
-        }
-
-        Self::parse_with_info_header(buf, color_usage, dib_header_info)
-    }
-
-    /// Reads the masks for red, green and blue, and discards the color table
-    /// behind them, which only optimizes the colors of palette-based devices.
-    fn parse_color_masks<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        dib_header_info: &crate::parser::BitmapInfoHeader,
-    ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
-        let mut consumed_bytes: usize = 0;
-        let mut masks = Vec::with_capacity(3);
-
-        for _ in 0..3 {
-            let mask: u32 = read_field(buf, &mut consumed_bytes)?;
-            // `RGBQuad::parse` would reject a mask that uses the highest byte.
-            let [blue, green, red, reserved] = mask.to_le_bytes();
-            masks.push(crate::parser::RGBQuad { blue, green, red, reserved });
-        }
-
-        if !matches!(color_usage, crate::parser::ColorUsage::DIB_PAL_INDICES) {
-            consumed_bytes += Self::skip_color_usage(
-                buf,
-                color_usage,
-                dib_header_info.color_used() as usize,
-            )?;
-        }
-
-        Ok((Colors::RGBQuad(masks), consumed_bytes))
-    }
-
-    fn parse_with_core_header<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        dib_header_info: &crate::parser::BitmapInfoHeader,
-    ) -> Result<(Self, usize), crate::parser::ParseError> {
-        if !matches!(
-            dib_header_info,
-            crate::parser::BitmapInfoHeader::Core { .. }
-        ) {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: "expected BitmapInfoHeader::Core variant".into(),
-            });
-        }
-
-        // core header does not have color_used field.
-        if matches!(
-            dib_header_info.bit_count(),
-            crate::parser::BitCount::BI_BITCOUNT_5
-        ) {
-            return Ok((Colors::Null, 0));
-        }
-
-        Self::parse_from_color_usage(
-            buf,
-            color_usage,
-            dib_header_info.color_used() as usize,
-            true,
-        )
-    }
-
-    fn parse_with_info_header<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        dib_header_info: &crate::parser::BitmapInfoHeader,
-    ) -> Result<(Self, usize), crate::parser::ParseError> {
-        if !matches!(
-            dib_header_info,
-            crate::parser::BitmapInfoHeader::Info { .. }
-                | crate::parser::BitmapInfoHeader::V4 { .. }
-                | crate::parser::BitmapInfoHeader::V5 { .. }
-        ) {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: "expected BitmapInfoHeader Info/V4/V5 variant".into(),
-            });
-        }
-
-        match dib_header_info.bit_count() {
-            // `Colors::parse` short-circuits to `Colors::Null` for
-            // `BI_BITCOUNT_0`, so reaching here is an internal invariant
-            // violation rather than malformed input.
-            crate::parser::BitCount::BI_BITCOUNT_0 => unreachable!(
-                "BI_BITCOUNT_0 must be handled by Colors::parse before \
-                 dispatching to parse_with_info_header"
-            ),
-            crate::parser::BitCount::BI_BITCOUNT_1
-            | crate::parser::BitCount::BI_BITCOUNT_2
-            | crate::parser::BitCount::BI_BITCOUNT_3 => {
-                Self::parse_from_color_usage(
-                    buf,
-                    color_usage,
-                    dib_header_info.color_used() as usize,
-                    false,
-                )
-            }
-            crate::parser::BitCount::BI_BITCOUNT_5 => {
-                let bytes = Self::skip_color_usage(
-                    buf,
-                    color_usage,
-                    dib_header_info.color_used() as usize,
-                )?;
-
-                Ok((Colors::Null, bytes))
-            }
-
-            crate::parser::BitCount::BI_BITCOUNT_4
-            | crate::parser::BitCount::BI_BITCOUNT_6 => {
-                match &dib_header_info {
-                    // `Core` was rejected at the top of this function;
-                    // arriving here means the variant guard above was broken.
-                    crate::parser::BitmapInfoHeader::Core(_) => unreachable!(
-                        "BitmapInfoHeader::Core must be filtered before \
-                         dispatching to parse_with_info_header"
-                    ),
-                    crate::parser::BitmapInfoHeader::Info(
-                        crate::parser::BitmapInfoHeaderInfo {
-                            compression, ..
-                        },
-                    )
-                    | crate::parser::BitmapInfoHeader::V4(
-                        crate::parser::BitmapInfoHeaderV4 {
-                            compression, ..
-                        },
-                    )
-                    | crate::parser::BitmapInfoHeader::V5(
-                        crate::parser::BitmapInfoHeaderV5 {
-                            compression, ..
-                        },
-                    ) => match compression {
-                        crate::parser::Compression::BI_RGB => {
-                            let bytes = Self::skip_color_usage(
-                                buf,
-                                color_usage,
-                                dib_header_info.color_used() as usize,
-                            )?;
-
-                            Ok((Colors::Null, bytes))
-                        }
-                        crate::parser::Compression::BI_BITFIELDS => {
-                            Self::parse_from_color_usage(
-                                buf,
-                                color_usage,
-                                dib_header_info.color_used() as usize,
-                                false,
-                            )
-                        }
-                        _ => Ok((Colors::Null, 0)),
-                    },
-                }
-            }
-        }
-    }
-
-    /// Reads `colors_length` color-table entries and discards the parsed
-    /// values, returning only the byte count. Used when the header asks
-    /// the parser to walk past a color table that the caller has no use
-    /// for (`BI_BITCOUNT_5`, `BI_RGB` and color mask paths).
-    fn skip_color_usage<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        colors_length: usize,
-    ) -> Result<usize, crate::parser::ParseError> {
-        let (_, bytes) = Self::parse_from_color_usage(
-            buf,
-            color_usage,
-            colors_length,
-            false,
-        )?;
-        Ok(bytes)
-    }
-
-    fn parse_from_color_usage<R: crate::Read>(
-        buf: &mut R,
-        color_usage: crate::parser::ColorUsage,
-        colors_length: usize,
-        core: bool,
-    ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
-        // `colors_length` has no upper limit when a pixel has 16 bits or more,
-        // so it must not decide how much is reserved before reading.
-        let initial_capacity = colors_length.min(256);
-        let mut consumed_bytes: usize = 0;
-
-        match color_usage {
-            crate::parser::ColorUsage::DIB_RGB_COLORS if core => {
-                let mut table = Vec::with_capacity(initial_capacity);
-
-                for _ in 0..colors_length {
-                    let v = read_with(
-                        buf,
-                        &mut consumed_bytes,
-                        crate::parser::RGBTriple::parse,
-                    )?;
-                    table.push(v);
-                }
-
-                Ok((Colors::RGBTriple(table), consumed_bytes))
-            }
-            crate::parser::ColorUsage::DIB_RGB_COLORS => {
-                let mut table = Vec::with_capacity(initial_capacity);
-
-                for _ in 0..colors_length {
-                    let v = read_with(
-                        buf,
-                        &mut consumed_bytes,
-                        crate::parser::RGBQuad::parse,
-                    )?;
-                    table.push(v);
-                }
-
-                Ok((Colors::RGBQuad(table), consumed_bytes))
-            }
-            crate::parser::ColorUsage::DIB_PAL_COLORS => {
-                let mut table = Vec::with_capacity(initial_capacity);
-
-                for _ in 0..colors_length {
-                    let v = read_field(buf, &mut consumed_bytes)?;
-                    table.push(v);
-                }
-
-                Ok((Colors::PaletteIndices(table), consumed_bytes))
-            }
-            // `Colors::parse` returns `Colors::Null` for this color usage
-            // before any path reaches `parse_from_color_usage`.
-            crate::parser::ColorUsage::DIB_PAL_INDICES => unreachable!(
-                "DIB_PAL_INDICES must be handled by Colors::parse before \
-                 dispatching to parse_from_color_usage"
-            ),
-        }
-    }
-}
-
-/// The MS-WMF spec describes an optional `UndefinedSpace` slice between the
-/// color table and `aData`. Its length cannot be derived from the record,
-/// so this implementation never reads or stores those bytes; the field is
-/// intentionally absent here. If they ever need to surface for debugging,
-/// reintroduce them as `Option<Vec<u8>>` to make the "not parsed" state
-/// explicit instead of conflating it with an empty buffer.
-#[derive(Clone)]
-pub struct BitmapBuffer {
-    // /// UndefinedSpace (variable): An optional field that MUST be ignored.
-    // /// If this DIB is a packed bitmap, this field MUST NOT be present.
-    // pub undefined_space: Vec<u8>,
-    /// aData (variable): An array of bytes that define the image.
-    ///
-    /// The size and format of this data is determined by information in the
-    /// DIBHeaderInfo field. If it is a BitmapCoreHeader, the size in bytes
-    /// MUST be calculated as follows:
-    ///
-    /// ```text
-    /// (((Width * Planes * BitCount + 31) & ~31) / 8) * abs(Height)
-    /// ```
-    ///
-    /// This formula SHOULD also be used to calculate the size of aData when
-    /// DIBHeaderInfo is a BitmapInfoHeader Object, using values from that
-    /// object, but only if its Compression value is BI_RGB, BI_BITFIELDS, or
-    /// BI_CMYK.
-    ///
-    /// Otherwise, the size of aData MUST be the BitmapInfoHeader Object value
-    /// ImageSize.
-    pub a_data: Vec<u8>,
-}
-
-impl core::fmt::Debug for BitmapBuffer {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("BitmapBuffer")
-            .field("a_data", &format!("[u8; {}]", self.a_data.len()))
-            .finish()
     }
 }

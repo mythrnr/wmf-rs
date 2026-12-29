@@ -75,7 +75,7 @@ pub enum MetafileEscapes {
     /// device.
     SETMITERLIMIT = 0x0017,
     /// Retrieves or specifies settings concerning banding on a device, such as
-    /// the number ofbands.
+    /// the number of bands.
     BANDINFO = 0x0018,
     /// Draws a rectangle with a defined pattern.
     DRAWPATTERNRECT = 0x0019,

@@ -72,11 +72,11 @@ impl META_RECTANGLE {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{imports::*, parser::records::test_helpers::*};
+    use crate::parser::records::test_helpers::*;
 
     #[test]
     fn parse_ok() {
-        let mut payload = Vec::new();
+        let mut payload = crate::imports::Vec::new();
         payload.extend_from_slice(&200_i16.to_le_bytes());
         payload.extend_from_slice(&300_i16.to_le_bytes());
         payload.extend_from_slice(&10_i16.to_le_bytes());
@@ -95,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_insufficient_buffer() {
+    fn parse_truncated() {
         let payload = [200_i16.to_le_bytes(), 300_i16.to_le_bytes()].concat();
         let data = build_record(
             7,

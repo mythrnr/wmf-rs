@@ -1,0 +1,1471 @@
+//! Fixes the SVG output of every record that draws, so that a change to how
+//! the output is built cannot alter it unnoticed.
+
+// cspell:ignore DPSOON Αριαλ
+
+use wmf_core::parser::{RecordType, TernaryRasterOperation};
+
+use super::{record_from_bytes, select};
+
+fn record(record_type: RecordType, params: &[i16]) -> Vec<u8> {
+    super::record(record_type as u16, params)
+}
+
+fn words(values: &[i16]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+fn create_brush(style: i16, hatch: i16) -> Vec<u8> {
+    // BrushStyle, ColorRef, BrushHatch
+    record(RecordType::META_CREATEBRUSHINDIRECT, &[style, 0x3412, 0x56, hatch])
+}
+
+/// A brush with a Bitmap16 of 2x1 pixels and 24 bits per pixel.
+fn create_bitmap16_brush() -> Vec<u8> {
+    let mut params = bitmap16();
+    params.truncate(10);
+    params.extend([0xEE; 4 + 18]); // Rest of the Bitmap16, Reserved
+    params.extend([1, 2, 3, 4, 5, 6]); // Pattern
+
+    record_from_bytes(RecordType::META_CREATEPATTERNBRUSH as u16, &params)
+}
+
+/// A brush with a DIB of 2x1 pixels and 24 bits per pixel.
+fn create_dib_brush() -> Vec<u8> {
+    let mut params = words(&[3, 0]); // BS_PATTERN, DIB_RGB_COLORS
+    params.extend(dib());
+
+    record_from_bytes(RecordType::META_DIBCREATEPATTERNBRUSH as u16, &params)
+}
+
+/// The outcome is the document or the message of the error.
+type Expected = Result<&'static str, &'static str>;
+
+struct FontParams {
+    escapement: i16,
+    orientation: i16,
+    weight: i16,
+    /// Italic, Underline, StrikeOut
+    flags: [u8; 3],
+    charset: u8,
+    facename: &'static [u8],
+}
+
+const FONT: FontParams = FontParams {
+    escapement: 0,
+    orientation: 0,
+    weight: 400,
+    flags: [0; 3],
+    charset: 0,
+    facename: b"Arial\0",
+};
+
+const SHIFT_JIS: u8 = 128;
+const SYMBOL: u8 = 2;
+
+fn create_font(font: &FontParams) -> Vec<u8> {
+    let mut params =
+        words(&[-20, 0, font.escapement, font.orientation, font.weight]);
+    params.extend(font.flags);
+    params.push(font.charset);
+    params.extend([0; 4]); // OutPrecision, ClipPrecision, Quality, Pitch
+    params.extend(font.facename);
+
+    record_from_bytes(RecordType::META_CREATEFONTINDIRECT as u16, &params)
+}
+
+fn create_pen(style: i16, width: i16) -> Vec<u8> {
+    // PenStyle, Width, ColorRef
+    record(RecordType::META_CREATEPENINDIRECT, &[style, width, 0, 0x3412, 0x56])
+}
+
+/// A region with the bounding rectangle (1, 2)-(30, 40). Each scan is given
+/// as its top, its bottom and the ends of its scanlines.
+fn create_region(scans: &[(u16, u16, &[[u16; 2]])]) -> Vec<u8> {
+    let count = i16::try_from(scans.len()).unwrap();
+    // nextInChain, ObjectType, ObjectCount, RegionSize, ScanCount, maxScan,
+    // BoundingRectangle
+    let mut params = words(&[0, 6, 0, 0, 0, count, 0, 1, 2, 30, 40]);
+
+    for (top, bottom, lines) in scans {
+        let count = u16::try_from(lines.len() * 2).unwrap();
+        params.extend(count.to_le_bytes());
+        params.extend(top.to_le_bytes());
+        params.extend(bottom.to_le_bytes());
+        for end in lines.iter().flatten() {
+            params.extend(end.to_le_bytes());
+        }
+        params.extend(count.to_le_bytes());
+    }
+
+    record_from_bytes(RecordType::META_CREATEREGION as u16, &params)
+}
+
+fn bitmap16() -> Vec<u8> {
+    // Type, Width, Height, WidthBytes, Planes and BitsPixel
+    let mut bytes = words(&[0, 2, 1, 6, 0x1801]);
+    bytes.extend([1, 2, 3, 4, 5, 6]);
+    bytes
+}
+
+fn dib() -> Vec<u8> {
+    let mut bytes = 12_u32.to_le_bytes().to_vec(); // BitmapCoreHeader
+    bytes.extend(words(&[2, 1, 1, 24])); // Width, Height, Planes, BitCount
+    bytes.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+    bytes
+}
+
+/// A record that starts with a raster operation and ends with `bitmap`.
+fn raster(
+    record_type: RecordType,
+    operation: TernaryRasterOperation,
+    values: &[i16],
+    bitmap: &[u8],
+) -> Vec<u8> {
+    let mut params = (operation as u32).to_le_bytes().to_vec();
+    params.extend(words(values));
+    params.extend(bitmap);
+
+    record_from_bytes(record_type as u16, &params)
+}
+
+fn dib_bit_blt(operation: TernaryRasterOperation) -> Vec<u8> {
+    // YSrc, XSrc, Height, Width, YDest, XDest
+    raster(
+        RecordType::META_DIBBITBLT,
+        operation,
+        &[0, 0, 10, 20, 30, 40],
+        &dib(),
+    )
+}
+
+fn dib_bit_blt_without_bitmap(operation: TernaryRasterOperation) -> Vec<u8> {
+    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
+    raster(
+        RecordType::META_DIBBITBLT,
+        operation,
+        &[0, 0, 0, 10, 20, 30, 40],
+        &[],
+    )
+}
+
+fn text_out(text: &[u8]) -> Vec<u8> {
+    let mut params = words(&[i16::try_from(text.len()).unwrap()]);
+    params.extend(text);
+    params.resize(params.len().next_multiple_of(2), 0);
+    params.extend(words(&[50, 60])); // YStart, XStart
+
+    record_from_bytes(RecordType::META_TEXTOUT as u16, &params)
+}
+
+const ETO_CLIPPED: i16 = 0x0004;
+
+/// Draws `text` at (60, 50). With `ETO_CLIPPED`, it is clipped to the
+/// rectangle (1, 2)-(30, 40).
+fn ext_text_out(text: &[u8], options: i16, dx: &[i16]) -> Vec<u8> {
+    let length = i16::try_from(text.len()).unwrap();
+    let mut params = words(&[50, 60, length, options]);
+    if options == ETO_CLIPPED {
+        params.extend(words(&[1, 2, 30, 40]));
+    }
+    params.extend(text);
+    params.resize(params.len().next_multiple_of(2), 0);
+    params.extend(words(dx));
+
+    record_from_bytes(RecordType::META_EXTTEXTOUT as u16, &params)
+}
+
+struct TestCase {
+    desc: &'static str,
+    records: Vec<Vec<u8>>,
+    expected: Expected,
+}
+
+fn assert_cases(cases: &[TestCase]) {
+    for (i, case) in cases.iter().enumerate() {
+        let data = super::wmf(8, &case.records);
+        let actual = wmf_core::converter::convert_to_svg(data.as_slice())
+            .map(|svg| String::from_utf8(svg).expect("SVG is not UTF-8"))
+            .map_err(|err| err.to_string());
+
+        assert_eq!(
+            actual.as_deref().map_err(String::as_str),
+            case.expected,
+            "case {i}: {}",
+            case.desc,
+        );
+    }
+}
+
+#[test]
+fn shapes() {
+    use RecordType::{META_CHORD, META_LINETO, META_MOVETO, META_POLYPOLYGON};
+
+    let case = |desc, records, expected| TestCase { desc, records, expected };
+    // Bottom, Right, Top, Left
+    let bounds = [80, 100, 20, 10];
+    let with_bounds = |record_type, params: &[i16]| {
+        vec![record(record_type, &[params, &bounds].concat())]
+    };
+
+    assert_cases(&[
+        // YEnd, XEnd, YStart, XStart
+        case(
+            "Arc below 180 degrees",
+            with_bounds(RecordType::META_ARC, &[20, 55, 50, 100]),
+            Ok(
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Arc above 180 degrees",
+            with_bounds(RecordType::META_ARC, &[50, 100, 20, 55]),
+            Ok(
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 55 20 A 45 30 0 1 0 100 50" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Arc and the line from its end",
+            vec![
+                with_bounds(RecordType::META_ARC, &[20, 55, 50, 100]).concat(),
+                record(META_LINETO, &[1, 2]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 55 20 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Chord",
+            with_bounds(META_CHORD, &[20, 55, 50, 100]),
+            Ok(
+                r##"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 1 55 20 L 55 50 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Chord without a height",
+            vec![record(META_CHORD, &[1, 2, 3, 4, 20, 100, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Ellipse",
+            with_bounds(RecordType::META_ELLIPSE, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 55 50" xmlns="http://www.w3.org/2000/svg"><ellipse cx="55" cy="50" fill="none" fill-rule="evenodd" id="elem1" rx="45" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Ellipse without a width",
+            vec![record(RecordType::META_ELLIPSE, &[80, 10, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Pie and the line from its end",
+            vec![
+                with_bounds(RecordType::META_PIE, &[20, 55, 50, 100]).concat(),
+                record(META_LINETO, &[1, 2]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><ellipse cx="55" cy="50" fill="none" fill-rule="evenodd" id="elem1" rx="45" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse><path d="M 100 50 L 55 50 L 55 20" fill="none" id="elem1-1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 55 20 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Line",
+            vec![record(META_MOVETO, &[5, 6]), record(META_LINETO, &[70, 80])],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 6 5 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Polyline without points",
+            vec![record(RecordType::META_POLYLINE, &[0])],
+            Err("play error: invalid record: aPoints[0] is not defined"),
+        ),
+        case(
+            "Polyline with a single point",
+            vec![record(RecordType::META_POLYLINE, &[1, 3, 4])],
+            Ok(
+                r##"<svg viewBox="0 0 3 4" xmlns="http://www.w3.org/2000/svg"><path d="M 3 4" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Polyline and the line from its end",
+            vec![
+                record(RecordType::META_POLYLINE, &[3, 3, 4, 50, 60, -7, 8]),
+                record(META_LINETO, &[1, 2]),
+            ],
+            Ok(
+                r##"<svg viewBox="-7 0 57 60" xmlns="http://www.w3.org/2000/svg"><path d="M 3 4 L 50 60 L -7 8" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M -7 8 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Polygon without points",
+            vec![record(RecordType::META_POLYGON, &[0])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Polygon",
+            vec![record(RecordType::META_POLYGON, &[3, 3, 4, 50, 60, -7, 8])],
+            Ok(
+                r##"<svg viewBox="-7 0 57 60" xmlns="http://www.w3.org/2000/svg"><polygon fill="none" fill-rule="evenodd" id="elem1" points="3,4 50,60 -7,8" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></polygon></svg>"##,
+            ),
+        ),
+        case(
+            "Polygon with the winding fill mode",
+            vec![
+                record(RecordType::META_SETPOLYFILLMODE, &[2]),
+                record(RecordType::META_POLYGON, &[3, 3, 4, 50, 60, -7, 8]),
+            ],
+            Ok(
+                r##"<svg viewBox="-7 0 57 60" xmlns="http://www.w3.org/2000/svg"><polygon fill="none" fill-rule="nonzero" id="elem2" points="3,4 50,60 -7,8" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></polygon></svg>"##,
+            ),
+        ),
+        case(
+            "Polygons without points",
+            vec![record(META_POLYPOLYGON, &[1, 0])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Polygons of which one has no points",
+            vec![record(META_POLYPOLYGON, &[3, 2, 0, 1, 3, 4, 50, 60, -7, 8])],
+            Ok(
+                r##"<svg viewBox="-7 0 57 60" xmlns="http://www.w3.org/2000/svg"><path d="M 3,4 L 50,60 Z M -7,8 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Rectangle",
+            with_bounds(RecordType::META_RECTANGLE, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="60" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="90" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Rectangle with swapped corners",
+            vec![record(RecordType::META_RECTANGLE, &[20, 10, 80, 100])],
+            Ok(
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="60" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="90" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        // Height, Width
+        case(
+            "Rounded rectangle",
+            with_bounds(RecordType::META_ROUNDRECT, &[6, 8]),
+            Ok(
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="60" id="elem1" rx="8" ry="6" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="90" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Rounded rectangle without a width",
+            vec![record(RecordType::META_ROUNDRECT, &[6, 8, 80, 10, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 10 80" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Pixel",
+            vec![record(RecordType::META_SETPIXEL, &[0x3412, 0x56, 5, 6])],
+            Ok(
+                r##"<svg viewBox="0 0 6 5" xmlns="http://www.w3.org/2000/svg"><rect fill="#123456" height="1" id="elem1" stroke="none" width="1" x="6" y="5"></rect></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn pens() {
+    let case = |desc, style, width, expected| TestCase {
+        desc,
+        records: vec![
+            create_pen(style, width),
+            select(0),
+            record(RecordType::META_LINETO, &[10, 20]),
+        ],
+        expected,
+    };
+
+    assert_cases(&[
+        case(
+            "Solid with round ends and joins",
+            0x0000,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="none" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Square ends and beveled joins",
+            0x1100,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="none" stroke-linecap="square" stroke-linejoin="bevel" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Flat ends and mitered joins",
+            0x2200,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Unknown ends and joins",
+            0x3300,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash",
+            0x0001,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="12 6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dot",
+            0x0002,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="3 6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash and dot",
+            0x0003,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="12 6 3 6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash and two dots",
+            0x0004,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="12 6 3 6 3 6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Null",
+            0x0005,
+            3,
+            Ok(
+                r#"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="none"></path></svg>"#,
+            ),
+        ),
+        case(
+            "Inside the frame",
+            0x0006,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="none" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Alternate",
+            0x0008,
+            3,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="1 1" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="3"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash with the smallest width",
+            0x0001,
+            0,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash with a width of 1",
+            0x0001,
+            1,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash with a negative width",
+            0x0001,
+            -1,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="-1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Dash with the largest width",
+            0x0001,
+            i16::MAX,
+            Ok(
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="32767 32767" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="32767"></path></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn brushes() {
+    const BS_SOLID: i16 = 0;
+    const BS_NULL: i16 = 1;
+    const BS_HATCHED: i16 = 2;
+
+    let case = |desc, brush, expected| TestCase {
+        desc,
+        records: vec![
+            brush,
+            select(0),
+            record(RecordType::META_RECTANGLE, &[40, 30, 20, 10]),
+        ],
+        expected,
+    };
+
+    assert_cases(&[
+        case(
+            "Solid",
+            create_brush(BS_SOLID, 0),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><rect fill="#123456" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Null",
+            create_brush(BS_NULL, 0),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Horizontal hatch",
+            create_brush(BS_HATCHED, 0),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Vertical hatch",
+            create_brush(BS_HATCHED, 1),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Forward diagonal hatch",
+            create_brush(BS_HATCHED, 2),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 10 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Backward diagonal hatch",
+            create_brush(BS_HATCHED, 3),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Cross hatch",
+            create_brush(BS_HATCHED, 4),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 0 M 0 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Diagonal cross hatch",
+            create_brush(BS_HATCHED, 5),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10 M 10 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Bitmap16 pattern",
+            create_bitmap16_brush(),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "DIB pattern",
+            create_dib_brush(),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn regions() {
+    use RecordType::META_SELECTCLIPREGION;
+
+    let case = |desc, record, expected| TestCase {
+        desc,
+        // Slots: region with scans, region without scans, brush, font
+        records: vec![
+            create_region(&[
+                (2, 10, &[[1, 5], [7, 9]]),
+                (10, 40, &[[3, 30], [40000, 50000]]),
+            ]),
+            create_region(&[]),
+            create_brush(0, 0),
+            create_font(&FONT),
+            select(2),
+            record,
+        ],
+        expected,
+    };
+
+    assert_cases(&[
+        case(
+            "Paint",
+            record(RecordType::META_PAINTREGION, &[0]),
+            Ok(
+                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Paint without scans",
+            record(RecordType::META_PAINTREGION, &[1]),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 30 2 L 30 40 L 1 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Paint a font",
+            record(RecordType::META_PAINTREGION, &[3]),
+            Err("play error: invalid record: object at index 3 is not a Region"),
+        ),
+        case(
+            "Paint an empty slot",
+            record(RecordType::META_PAINTREGION, &[4]),
+            Err("play error: invalid record: object at index 4 is not a Region"),
+        ),
+        case(
+            "Paint outside of the table",
+            record(RecordType::META_PAINTREGION, &[8]),
+            Err("play error: invalid record: object at index 8 is not a Region"),
+        ),
+        // Region, Brush
+        case(
+            "Fill",
+            record(RecordType::META_FILLREGION, &[0, 2]),
+            Ok(
+                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Fill with a font",
+            record(RecordType::META_FILLREGION, &[0, 3]),
+            Err("play error: invalid brush: object at index 3 is not a Brush"),
+        ),
+        // Region, Brush, Height, Width
+        case(
+            "Frame",
+            record(RecordType::META_FRAMEREGION, &[0, 2, 3, 4]),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><rect fill="none" height="38" id="elem6" stroke="#123456" stroke-width="4" width="29" x="1" y="2"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Select a region",
+            select(0),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Select an empty slot",
+            select(4),
+            Err("play error: unexpected graphics object: Graphics Object is \
+                 null"),
+        ),
+        case(
+            "Clip, then draw",
+            [record(META_SELECTCLIPREGION, &[0]), super::draw()].concat(),
+            Ok(
+                r##"<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip6"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><rect clip-path="url(#clip6)" fill="#123456" fill-rule="evenodd" height="10" id="elem7" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="10" x="0" y="0"></rect></svg>"##,
+            ),
+        ),
+        case(
+            "Stop clipping, then draw",
+            [
+                record(META_SELECTCLIPREGION, &[0]),
+                record(META_SELECTCLIPREGION, &[4]),
+                super::draw(),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip6"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><rect fill="#123456" fill-rule="evenodd" height="10" id="elem8" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="10" x="0" y="0"></rect></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn clipping_and_mapping() {
+    use RecordType::{META_SCALEVIEWPORTEXT, META_SCALEWINDOWEXT};
+
+    const MM_LOMETRIC: i16 = 2;
+    const MM_ISOTROPIC: i16 = 7;
+    const MM_ANISOTROPIC: i16 = 8;
+
+    let case = |desc, mut records: Vec<Vec<u8>>, expected| {
+        records.push(record(RecordType::META_LINETO, &[70, 80]));
+        records.push(record(RecordType::META_ELLIPSE, &[40, 30, 20, 10]));
+        TestCase { desc, records, expected }
+    };
+    let extents = [
+        record(RecordType::META_SETMAPMODE, &[MM_ANISOTROPIC]),
+        record(RecordType::META_SETWINDOWEXT, &[100, 200]),
+        record(RecordType::META_SETVIEWPORTEXT, &[300, 400]),
+    ]
+    .concat();
+
+    assert_cases(&[
+        case(
+            "Exclude",
+            vec![record(RecordType::META_EXCLUDECLIPRECT, &[4, 3, 2, 1])],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_excl1"><path clip-rule="evenodd" d="M-32768,-32768 H32767 V32767 H-32768 Z M1,2 L3,2 L3,4 L1,4 Z"></path></clipPath></defs><path clip-path="url(#clip_excl1)" d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse clip-path="url(#clip_excl1)" cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Intersect",
+            vec![record(RecordType::META_INTERSECTCLIPRECT, &[4, 3, 2, 1])],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Offset without a region",
+            vec![record(RecordType::META_OFFSETCLIPRGN, &[5, 6])],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Intersect, then offset",
+            vec![
+                record(RecordType::META_INTERSECTCLIPRECT, &[4, 3, 2, 1]),
+                record(RecordType::META_OFFSETCLIPRGN, &[5, 6]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip2"><rect height="2" width="2" x="7" y="7"></rect></clipPath></defs><path clip-path="url(#clip2)" d="M 0 0 L 80 70" fill="none" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse clip-path="url(#clip2)" cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem4" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Window origin",
+            vec![
+                record(RecordType::META_SETWINDOWEXT, &[100, 200]),
+                record(RecordType::META_SETWINDOWORG, &[5, 6]),
+                record(RecordType::META_OFFSETWINDOWORG, &[1, 2]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 72 64" fill="none" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="12" cy="24" fill="none" fill-rule="evenodd" id="elem5" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Viewport",
+            vec![
+                extents.clone(),
+                record(RecordType::META_SETVIEWPORTORG, &[5, 6]),
+                record(RecordType::META_OFFSETVIEWPORTORG, &[1, 2]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 200 216" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 168 216" fill="none" id="elem6" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="48" cy="96" fill="none" fill-rule="evenodd" id="elem7" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        // YDenom, YNum, XDenom, XNum
+        case(
+            "Scaled viewport",
+            vec![extents.clone(), record(META_SCALEVIEWPORTEXT, &[2, 1, 4, 1])],
+            Ok(
+                r##"<svg viewBox="0 0 200 105" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 40 105" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="10" cy="45" fill="none" fill-rule="evenodd" id="elem6" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Scaled window",
+            vec![extents.clone(), record(META_SCALEWINDOWEXT, &[2, 1, 4, 1])],
+            Ok(
+                r##"<svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 640 420" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="160" cy="180" fill="none" fill-rule="evenodd" id="elem6" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Viewport scaled by zero in x",
+            vec![record(META_SCALEVIEWPORTEXT, &[1, 1, 0, 1])],
+            Err("play error: invalid record: META_SCALEVIEWPORTEXT has zero \
+                 denominator: x_denom=0, y_denom=1"),
+        ),
+        case(
+            "Window scaled by zero in y",
+            vec![record(META_SCALEWINDOWEXT, &[0, 1, 1, 1])],
+            Err("play error: invalid record: META_SCALEWINDOWEXT has zero \
+                 denominator: x_denom=1, y_denom=0"),
+        ),
+        case(
+            "Viewport without a window extent",
+            vec![
+                record(RecordType::META_SETMAPMODE, &[MM_ANISOTROPIC]),
+                record(RecordType::META_SETWINDOWEXT, &[0, 0]),
+                record(RecordType::META_SETVIEWPORTEXT, &[300, 400]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 70" fill="none" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem5" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Isotropic viewport",
+            vec![
+                record(RecordType::META_SETMAPMODE, &[MM_ISOTROPIC]),
+                record(RecordType::META_SETWINDOWEXT, &[-100, 200]),
+                record(RecordType::META_SETVIEWPORTEXT, &[300, 400]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 -140 200 240" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 160 -140" fill="none" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="40" cy="-60" fill="none" fill-rule="evenodd" id="elem5" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Metric mode",
+            vec![record(RecordType::META_SETMAPMODE, &[MM_LOMETRIC])],
+            Ok(
+                r##"<svg viewBox="0 -70 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 -70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="-30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Saved and restored",
+            vec![
+                record(RecordType::META_SAVEDC, &[]),
+                extents,
+                record(RecordType::META_LINETO, &[1000, 900]),
+                record(RecordType::META_RESTOREDC, &[-1]),
+            ],
+            Ok(
+                r##"<svg viewBox="0 0 1800 3000" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 1800 3000" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 0 0 L 80 70" fill="none" id="elem7" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem8" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+        case(
+            "Restored without a saved context",
+            vec![record(RecordType::META_RESTOREDC, &[-1])],
+            Ok(
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn raster_operations() {
+    use RecordType::{META_BITBLT, META_PATBLT};
+    use TernaryRasterOperation as Rop;
+
+    let case = |desc, record, expected| TestCase {
+        desc,
+        records: vec![create_dib_brush(), select(0), record],
+        expected,
+    };
+
+    assert_cases(&[
+        case(
+            "BLACKNESS",
+            dib_bit_blt(Rop::BLACKNESS),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="black" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "WHITENESS",
+            dib_bit_blt(Rop::WHITENESS),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "SRCCOPY",
+            dib_bit_blt(Rop::SRCCOPY),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "PATCOPY",
+            dib_bit_blt(Rop::PATCOPY),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "NOTSRCCOPY",
+            dib_bit_blt(Rop::NOTSRCCOPY),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "SRCPAINT",
+            dib_bit_blt(Rop::SRCPAINT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "SRCAND",
+            dib_bit_blt(Rop::SRCAND),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "SRCINVERT",
+            dib_bit_blt(Rop::SRCINVERT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "SRCERASE",
+            dib_bit_blt(Rop::SRCERASE),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "NOTSRCERASE",
+            dib_bit_blt(Rop::NOTSRCERASE),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "DSTINVERT",
+            dib_bit_blt(Rop::DSTINVERT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "PATINVERT",
+            dib_bit_blt(Rop::PATINVERT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "MERGECOPY",
+            dib_bit_blt(Rop::MERGECOPY),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+            ),
+        ),
+        case(
+            "MERGEPAINT",
+            dib_bit_blt(Rop::MERGEPAINT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+            ),
+        ),
+        case(
+            "PATPAINT",
+            dib_bit_blt(Rop::PATPAINT),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
+            ),
+        ),
+        case(
+            "PN",
+            dib_bit_blt(Rop::PN),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "Not implemented",
+            dib_bit_blt(Rop::DPSOON),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "PATCOPY without a bitmap",
+            dib_bit_blt_without_bitmap(Rop::PATCOPY),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "SRCCOPY without a bitmap",
+            dib_bit_blt_without_bitmap(Rop::SRCCOPY),
+            Err("play error: invalid record: no source bitmap specified: \
+                 TernaryRasterOperation SRCCOPY cannot access source bitmap."),
+        ),
+        // YSrc, XSrc, Height, Width, YDest, XDest
+        case(
+            "BITBLT",
+            raster(
+                META_BITBLT,
+                Rop::MERGECOPY,
+                &[0, 0, 10, 20, 30, 40],
+                &bitmap16(),
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+            ),
+        ),
+        case(
+            "BITBLT without a bitmap",
+            raster(META_BITBLT, Rop::PATCOPY, &[0, 0, 0, 10, 20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        // SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth, YDest, XDest
+        case(
+            "STRETCHBLT",
+            raster(
+                RecordType::META_STRETCHBLT,
+                Rop::MERGECOPY,
+                &[1, 2, 0, 0, 10, 20, 30, 40],
+                &bitmap16(),
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+            ),
+        ),
+        case(
+            "STRETCHBLT without a bitmap",
+            raster(
+                RecordType::META_STRETCHBLT,
+                Rop::PATCOPY,
+                &[1, 2, 0, 0, 0, 10, 20, 30, 40],
+                &[],
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "DIBSTRETCHBLT",
+            raster(
+                RecordType::META_DIBSTRETCHBLT,
+                Rop::MERGECOPY,
+                &[1, 2, 0, 0, 10, 20, 30, 40],
+                &dib(),
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+            ),
+        ),
+        case(
+            "DIBSTRETCHBLT without a bitmap",
+            raster(
+                RecordType::META_DIBSTRETCHBLT,
+                Rop::PATCOPY,
+                &[1, 2, 0, 0, 0, 10, 20, 30, 40],
+                &[],
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        // ColorUsage, then as META_STRETCHBLT
+        case(
+            "STRETCHDIB",
+            raster(
+                RecordType::META_STRETCHDIB,
+                Rop::MERGECOPY,
+                &[0, 1, 2, 0, 0, 10, 20, 30, 40],
+                &dib(),
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+            ),
+        ),
+        // Height, Width, YLeft, XLeft
+        case(
+            "PATBLT",
+            raster(META_PATBLT, Rop::PATCOPY, &[10, 20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "PATBLT with negative sizes",
+            raster(META_PATBLT, Rop::PATCOPY, &[-10, -20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 40 30" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="10" id="elem3" stroke="none" width="20" x="20" y="20"></rect></svg>"#,
+            ),
+        ),
+        // ColorUsage, ScanCount, StartScan, yDib, xDib, Height, Width, yDest,
+        // xDest
+        case(
+            "SETDIBTODEV outside of the i16 range",
+            record_from_bytes(
+                RecordType::META_SETDIBTODEV as u16,
+                &[words(&[0, 1, 0, 0, 0, 10, 20, -1, -1]), dib()].concat(),
+            ),
+            Ok(
+                r#"<svg viewBox="0 0 32767 32767" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="32767" y="32767"></image></svg>"#,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn texts() {
+    const OPAQUE: i16 = 2;
+    const TA_UPDATECP: i16 = 0x0001;
+    const TA_RIGHT: i16 = 0x0002;
+    const TA_CENTER: i16 = 0x0006;
+    const TA_BOTTOM: i16 = 0x0008;
+    const TA_BASELINE: i16 = 0x0018;
+
+    let case =
+        |desc, font: &FontParams, state: &[Vec<u8>], text, expected| TestCase {
+            desc,
+            records: [&[create_font(font), select(0)], state, &[text]].concat(),
+            expected,
+        };
+    let align = |mode| record(RecordType::META_SETTEXTALIGN, &[mode]);
+    let plain = || ext_text_out(b"a<b", 0, &[]);
+    let styled = FontParams { flags: [1, 1, 1], weight: 0, ..FONT };
+    let shift_jis = FontParams { charset: SHIFT_JIS, ..FONT };
+    let symbol = FontParams { charset: SYMBOL, ..FONT };
+    // Two characters of two bytes each, and one of a single byte
+    let japanese = [0x82, 0xA0, 0x82, 0xA2, b'c'];
+
+    assert_cases(&[
+        case(
+            "EXTTEXTOUT",
+            &FONT,
+            &[],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Right",
+            &FONT,
+            &[align(TA_RIGHT)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="end" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Center",
+            &FONT,
+            &[align(TA_CENTER)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="middle" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Bottom",
+            &FONT,
+            &[align(TA_BOTTOM)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 46" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="46">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Baseline",
+            &FONT,
+            &[align(TA_BASELINE)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="50">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "From the current position, twice",
+            &FONT,
+            &[align(TA_UPDATECP), plain()],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 30 32" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="0" y="16">a&lt;b</text><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" text-anchor="start" x="30" y="32">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Clipped",
+            &FONT,
+            &[],
+            ext_text_out(b"ab", ETO_CLIPPED, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" style="shape-inside: polygon(1,2 1,40 30,40 30,2);" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+            ),
+        ),
+        case(
+            "Clipped from the current position",
+            &FONT,
+            &[record(RecordType::META_MOVETO, &[7, 9]), align(TA_UPDATECP)],
+            ext_text_out(b"ab", ETO_CLIPPED, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 39 47" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(10,9 10,47 39,47 39,9);" text-anchor="start" x="9" y="23">ab</text></svg>"##,
+            ),
+        ),
+        case(
+            "A single distance",
+            &FONT,
+            &[],
+            ext_text_out(b"ab", 0, &[5]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances",
+            &FONT,
+            &[],
+            ext_text_out(b"abcd", 0, &[5, -6, 7, 8]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="59">c</tspan><tspan x="66">d</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Fewer distances than characters",
+            &FONT,
+            &[],
+            ext_text_out(b"abcd", 0, &[5, 6]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="71">c</tspan><tspan x="71">d</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances of double-byte characters",
+            &shift_jis,
+            &[],
+            ext_text_out(&japanese, 0, &[1, 20, 3, 40, 5]),
+            Ok(
+                r##"<svg viewBox="0 0 60 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="70"><tspan>あ</tspan><tspan x="81">い</tspan><tspan x="124">c</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances of symbols",
+            &symbol,
+            &[],
+            ext_text_out(b"abc", 0, &[5, 6, 7]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;,&apos;Αριαλ&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Styles",
+            &styled,
+            &[],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem3" style="font-style: italic;text-decoration: underline line-through;" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Rotated",
+            &FontParams { escapement: 455, orientation: 900, ..FONT },
+            &[],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" rotate="-44.5" text-anchor="start" transform="rotate(-45.5, 60 66)" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "Spacing",
+            &FONT,
+            &[
+                record(RecordType::META_SETTEXTCHAREXTRA, &[3]),
+                // BreakCount, BreakExtra
+                record(RecordType::META_SETTEXTJUSTIFICATION, &[4, 6]),
+            ],
+            ext_text_out(b"ab", ETO_CLIPPED, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(1,2 1,40 30,40 30,2);letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+            ),
+        ),
+        case(
+            "Opaque",
+            &FONT,
+            &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">a&lt;b</text></g></svg>"##,
+            ),
+        ),
+        case(
+            "Opaque and right",
+            &FONT,
+            &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_RIGHT)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="30" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="end" x="60" y="66">a&lt;b</text></g></svg>"##,
+            ),
+        ),
+        case(
+            "Opaque and center",
+            &FONT,
+            &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_CENTER)],
+            plain(),
+            Ok(
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="45" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="middle" x="60" y="66">a&lt;b</text></g></svg>"##,
+            ),
+        ),
+        case(
+            "TEXTOUT",
+            &FONT,
+            &[],
+            text_out(b"a<b"),
+            Ok(
+                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" style="" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
+            "TEXTOUT with styles and spacing",
+            &styled,
+            &[
+                record(RecordType::META_SETTEXTCHAREXTRA, &[3]),
+                record(RecordType::META_SETTEXTJUSTIFICATION, &[4, 6]),
+            ],
+            text_out(b"ab"),
+            Ok(
+                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem5" style="font-style: italic;text-decoration: underline line-through;letter-spacing: 3px;word-spacing: 1.5px;" x="60" y="66">ab</text></svg>"##,
+            ),
+        ),
+        case(
+            "Opaque TEXTOUT",
+            &FONT,
+            &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
+            text_out(b"ab"),
+            Ok(
+                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" style="" x="60" y="66">ab</text></g></svg>"##,
+            ),
+        ),
+    ]);
+}
+
+/// The current position tells which of the contexts was restored.
+#[test]
+fn restore_selects_a_saved_context() {
+    use RecordType::META_MOVETO;
+
+    for (saved_dc, expected) in [
+        (-1, "M 30 30 L 9 9"),
+        (-3, "M 10 10 L 9 9"),
+        (-4, "M 40 40 L 9 9"),
+        (0, "M 40 40 L 9 9"),
+        (1, "M 10 10 L 9 9"),
+        (3, "M 30 30 L 9 9"),
+        (4, "M 40 40 L 9 9"),
+    ] {
+        let mut records = Vec::new();
+        for position in [10, 20, 30] {
+            records.push(record(META_MOVETO, &[position, position]));
+            records.push(record(RecordType::META_SAVEDC, &[]));
+        }
+        records.push(record(META_MOVETO, &[40, 40]));
+        records.push(record(RecordType::META_RESTOREDC, &[saved_dc]));
+        records.push(record(RecordType::META_LINETO, &[9, 9]));
+
+        let data = super::wmf(0, &records);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.contains(&format!(" d=\"{expected}\"")),
+            "{saved_dc}: {svg}"
+        );
+    }
+}
+
+/// What was drawn before RESTOREDC stays visible.
+#[test]
+fn restore_keeps_the_drawn_range() {
+    for (before, after, expected) in [
+        // Y, X
+        ([5, 6], [-30, -40], "-40 -30 46 35"),
+        ([5, 6], [50, 60], "0 0 60 50"),
+        ([-30, 60], [5, -6], "-6 -30 66 35"),
+    ] {
+        let data = super::wmf(0, &[
+            record(RecordType::META_LINETO, &before),
+            record(RecordType::META_SAVEDC, &[]),
+            record(RecordType::META_LINETO, &after),
+            record(RecordType::META_RESTOREDC, &[-1]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.contains(&format!("viewBox=\"{expected}\"")),
+            "{before:?}, {after:?}: {svg}",
+        );
+    }
+}
+
+/// The parser never returns such records, but a caller can build them.
+#[test]
+fn missing_points_are_reported() {
+    use wmf_core::{
+        converter::{Player, SVGPlayer},
+        parser::META_POLYPOLYGON,
+    };
+
+    let record_size = wmf_core::parser::RecordSize::from_raw(0);
+    let points = || vec![wmf_core::parser::PointS { x: 1, y: 2 }];
+    let poly_polygon = |a_points_per_polygon| META_POLYPOLYGON {
+        record_size,
+        record_function: 0,
+        poly_polygon: wmf_core::parser::PolyPolygon {
+            number_of_polygons: 1,
+            a_points_per_polygon,
+            a_points: points(),
+        },
+    };
+
+    for (desc, result, expected) in [
+        (
+            "Polyline",
+            SVGPlayer::new().polyline(1, wmf_core::parser::META_POLYLINE {
+                record_size,
+                record_function: 0,
+                number_of_points: 2,
+                a_points: points(),
+            }),
+            "invalid record: aPoints[1] is not defined",
+        ),
+        (
+            "Polygon",
+            SVGPlayer::new().polygon(1, wmf_core::parser::META_POLYGON {
+                record_size,
+                record_function: 0,
+                number_of_points: 2,
+                a_points: points(),
+            }),
+            "invalid record: aPoints[1] is not defined",
+        ),
+        (
+            "Polygons",
+            SVGPlayer::new().poly_polygon(1, poly_polygon(vec![2])),
+            "invalid record: aPoints[1] is not defined",
+        ),
+        (
+            "Polygons without a number of points",
+            SVGPlayer::new().poly_polygon(1, poly_polygon(vec![])),
+            "invalid record: aPointsPerPolygon[0] is not defined",
+        ),
+    ] {
+        let err = result.err().unwrap_or_else(|| panic!("{desc}: no error"));
+
+        assert_eq!(err.to_string(), expected, "{desc}");
+    }
+}

@@ -1,6 +1,6 @@
 /// The RectL Object defines a rectangle.
 ///
-/// A rectangle defined with a RectL Object is filled up to— but not
+/// A rectangle defined with a RectL Object is filled up to—but not
 /// including—the right column and bottom row of pixels.
 #[derive(Clone, Debug)]
 pub struct RectL {
@@ -13,8 +13,9 @@ pub struct RectL {
     /// Right (4 bytes): A 32-bit signed integer that defines the x coordinate,
     /// in logical coordinates, of the lower-right corner of the rectangle.
     pub right: i32,
-    /// Bottom (4 bytes): A 32-bit signed integer that defines y coordinate, in
-    /// logical coordinates, of the lower-right corner of the rectangle.
+    /// Bottom (4 bytes): A 32-bit signed integer that defines the y
+    /// coordinate, in logical coordinates, of the lower-right corner of the
+    /// rectangle.
     pub bottom: i32,
 }
 

@@ -1,17 +1,31 @@
 const BI_BITFIELDS: u32 = 3;
+const BMP_FILE_HEADER_SIZE: usize = 14;
+const INFO_HEADER_SIZE: usize = 40;
+
 const BI_RGB: u32 = 0;
+
 const BI_RLE8: u32 = 1;
+
 const BI_RLE4: u32 = 2;
+
 const DIB_PAL_COLORS: u16 = 1;
+
 const DIB_PAL_INDICES: u16 = 2;
+
 const DIB_RGB_COLORS: u16 = 0;
+
 const META_DIBBITBLT: u16 = 0x0940;
+
 const META_DIBSTRETCHBLT: u16 = 0x0B41;
+
 const META_SETDIBTODEV: u16 = 0x0D33;
+
 const SRCCOPY: u32 = 0x00CC_0020;
 
 const BLACK: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+
 const BLUE: [u8; 4] = [0xFF, 0x00, 0x00, 0x00];
+
 const RED: [u8; 4] = [0x00, 0x00, 0xFF, 0x00];
 
 /// The color masks for 5 bits of red, 6 bits of green and 5 bits of blue.
@@ -49,14 +63,11 @@ impl Dib {
         bytes
     }
 
-    fn to_bytes(&self) -> Vec<u8> {
-        [self.header(), self.colors.concat(), self.data.clone()].concat()
-    }
-
     /// The BMP file with the same content.
     fn to_bmp(&self) -> Vec<u8> {
         let content = self.to_bytes();
-        let file_size = u32::try_from(14 + content.len()).unwrap();
+        let file_size =
+            u32::try_from(BMP_FILE_HEADER_SIZE + content.len()).unwrap();
         let data_offset = file_size - u32::try_from(self.data.len()).unwrap();
 
         let mut bytes = b"BM".to_vec();
@@ -65,6 +76,10 @@ impl Dib {
         bytes.extend(data_offset.to_le_bytes());
         bytes.extend(content);
         bytes
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        [&self.header()[..], &self.colors.concat(), &self.data].concat()
     }
 }
 
@@ -266,10 +281,10 @@ fn dib_with_color_masks_is_embedded_with_them() {
 
     for (i, case) in cases.iter().enumerate() {
         let dib = [
-            case.dib.header(),
-            case.dib.colors.concat(),
-            case.table.clone(),
-            case.dib.data.clone(),
+            &case.dib.header()[..],
+            &case.dib.colors.concat(),
+            &case.table,
+            &case.dib.data,
         ]
         .concat();
         let wmf = wmf_with_dib(case.color_usage, &dib);
@@ -408,11 +423,6 @@ fn dib_is_embedded_by_records_without_color_usage() {
 
 #[test]
 fn hatch_is_drawn_in_its_color() {
-    use wmf_core::{
-        converter::Bitmap,
-        parser::{ColorRef, HatchStyle},
-    };
-
     struct TestCase {
         desc: &'static str,
         /// Red, green and blue.
@@ -437,14 +447,14 @@ fn hatch_is_drawn_in_its_color() {
 
     for case in cases {
         let [red, green, blue] = case.color;
-        let bitmap = Bitmap::from((
-            ColorRef { red, green, blue, reserved: 0 },
-            HatchStyle::HS_CROSS,
+        let bitmap = wmf_core::converter::Bitmap::from((
+            wmf_core::parser::ColorRef { red, green, blue, reserved: 0 },
+            wmf_core::parser::HatchStyle::HS_CROSS,
         ));
 
         // The color table follows the headers of 14 and 40 bytes.
         assert_eq!(
-            bitmap.as_slice()[54..62],
+            bitmap.as_slice()[BMP_FILE_HEADER_SIZE + INFO_HEADER_SIZE..][..8],
             [BLACK, case.expected].concat(),
             "{}",
             case.desc,
@@ -452,30 +462,161 @@ fn hatch_is_drawn_in_its_color() {
     }
 }
 
-/// The color table of a BitmapCoreHeader has 3 bytes per entry.
+/// Pixel data can have megabytes, so only its size is shown.
 #[test]
-fn dib_with_core_header_keeps_its_color_table() {
-    let mut dib = Vec::new();
-    dib.extend(12_u32.to_le_bytes()); // HeaderSize
-    dib.extend(2_u16.to_le_bytes()); // Width
-    dib.extend(1_u16.to_le_bytes()); // Height
-    dib.extend(1_u16.to_le_bytes()); // Planes
-    dib.extend(1_u16.to_le_bytes()); // BitCount
-    dib.extend(&BLUE[..3]);
-    dib.extend(&RED[..3]);
-    dib.extend([0b1000_0000, 0, 0, 0]);
+fn debug_output_leaves_out_pixels() {
+    use wmf_core::parser::BitmapBuffer;
 
-    let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
-    let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
-        .expect("conversion failed");
+    let bitmap16 = wmf_core::parser::Bitmap16 {
+        typ: 0,
+        width: 2,
+        height: 1,
+        width_bytes: 2,
+        planes: 1,
+        bits_pixel: wmf_core::parser::BitCount::BI_BITCOUNT_3,
+        bits: vec![1, 2],
+    };
+    let record = wmf_core::parser::META_CREATEPATTERNBRUSH {
+        record_size: wmf_core::parser::RecordSize::from_raw(0),
+        record_function: 0,
+        bitmap16: bitmap16.clone(),
+        reserved: [0; 18],
+        pattern: vec![0; 3],
+    };
 
-    assert_eq!(embedded_bmp(&svg)[14..], dib);
+    for (actual, expected) in [
+        (
+            format!(
+                "{:?}",
+                wmf_core::converter::Bitmap::from((
+                    wmf_core::parser::ColorRef::black(),
+                    wmf_core::parser::HatchStyle::HS_CROSS,
+                ))
+            ),
+            r#"Bitmap("[u8; 182]")"#,
+        ),
+        (
+            format!("{bitmap16:?}"),
+            "Bitmap16 { typ: 0, width: 2, height: 1, width_bytes: 2, planes: \
+             1, bits_pixel: BI_BITCOUNT_3, bits: \"[u8; 2]\" }",
+        ),
+        (
+            format!("{:?}", BitmapBuffer { a_data: vec![0; 5] }),
+            r#"BitmapBuffer { a_data: "[u8; 5]" }"#,
+        ),
+        (
+            format!("{record:?}"),
+            "META_CREATEPATTERNBRUSH { record_size: RecordSize(size: \
+             0x00000000, consumed_bytes: 0), record_function: 0, bitmap16: \
+             Bitmap16 { typ: 0, width: 2, height: 1, width_bytes: 2, planes: \
+             1, bits_pixel: BI_BITCOUNT_3, bits: \"[u8; 2]\" }, reserved: [0, \
+             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], pattern: \
+             \"[u8; 3]\" }",
+        ),
+    ] {
+        assert_eq!(actual, expected);
+    }
 }
 
-/// A BitmapV4Header contains the masks, so no others follow it.
+/// The rows are listed from the bottom to the top, as they are stored.
 #[test]
-fn dib_with_v4_header_has_no_masks_behind_it() {
-    let mut dib = Dib {
+fn hatch_has_its_pattern() {
+    use wmf_core::converter::Bitmap;
+
+    const COLOR_TABLE_SIZE: usize = 8;
+    const ROW_BYTES: usize = 12;
+    const WIDTH: usize = 10;
+
+    const FULL: &str = "##########";
+    const LEFT: &str = "#.........";
+    const NONE: &str = "..........";
+
+    let falling = [
+        ".........#",
+        "........#.",
+        ".......#..",
+        "......#...",
+        ".....#....",
+        "....#.....",
+        "...#......",
+        "..#.......",
+        ".#........",
+        "#.........",
+    ];
+    let rising = [
+        "#.........",
+        ".#........",
+        "..#.......",
+        "...#......",
+        "....#.....",
+        ".....#....",
+        "......#...",
+        ".......#..",
+        "........#.",
+        ".........#",
+    ];
+    let crossed = [
+        "#........#",
+        ".#......#.",
+        "..#....#..",
+        "...#..#...",
+        "....##....",
+        "....##....",
+        "...#..#...",
+        "..#....#..",
+        ".#......#.",
+        "#........#",
+    ];
+    let first = |first, others| {
+        let mut rows = [others; 10];
+        rows[0] = first;
+        rows
+    };
+
+    for (style, expected) in [
+        (wmf_core::parser::HatchStyle::HS_HORIZONTAL, first(FULL, NONE)),
+        (wmf_core::parser::HatchStyle::HS_VERTICAL, [LEFT; 10]),
+        (wmf_core::parser::HatchStyle::HS_FDIAGONAL, falling),
+        (wmf_core::parser::HatchStyle::HS_BDIAGONAL, rising),
+        (wmf_core::parser::HatchStyle::HS_CROSS, first(FULL, LEFT)),
+        (wmf_core::parser::HatchStyle::HS_DIAGCROSS, crossed),
+    ] {
+        let bitmap = Bitmap::from((wmf_core::parser::ColorRef::black(), style));
+        let (header, rows) = bitmap.as_slice().split_at(
+            BMP_FILE_HEADER_SIZE + INFO_HEADER_SIZE + COLOR_TABLE_SIZE,
+        );
+        // Width, Height
+        assert_eq!(header[18..26], [10, 0, 0, 0, 10, 0, 0, 0], "{style:?}");
+
+        let actual: Vec<String> = rows
+            .chunks(ROW_BYTES)
+            .map(|row| {
+                assert_eq!(row[WIDTH..], [0; 2], "{style:?}: padding");
+                row[..WIDTH]
+                    .iter()
+                    .map(|index| if *index == 1 { '#' } else { '.' })
+                    .collect()
+            })
+            .collect();
+
+        assert_eq!(actual, expected, "{style:?}");
+    }
+}
+
+#[test]
+fn dib_headers_are_kept() {
+    // The color table of a BitmapCoreHeader has 3 bytes per entry.
+    let mut core = Vec::new();
+    core.extend(12_u32.to_le_bytes()); // HeaderSize
+    core.extend(2_u16.to_le_bytes()); // Width
+    core.extend(1_u16.to_le_bytes()); // Height
+    core.extend(1_u16.to_le_bytes()); // Planes
+    core.extend(1_u16.to_le_bytes()); // BitCount
+    core.extend(&BLUE[..3]);
+    core.extend(&RED[..3]);
+    core.extend([0b1000_0000, 0, 0, 0]);
+
+    let info = Dib {
         width: 2,
         height: 1,
         bit_count: 16,
@@ -484,20 +625,41 @@ fn dib_with_v4_header_has_no_masks_behind_it() {
         color_used: 0,
         colors: vec![],
         data: vec![],
+    };
+
+    // A BitmapV4Header contains the masks, so no others follow it.
+    let mut v4 = info.header();
+    v4[..4].copy_from_slice(&108_u32.to_le_bytes());
+    v4.extend(MASKS_565.concat());
+    v4.extend(0_u32.to_le_bytes()); // AlphaMask
+    v4.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
+    v4.extend([0; 48]); // Endpoints, GammaRed, GammaGreen, GammaBlue
+    v4.extend([0x00, 0xF8, 0x1F, 0x00]);
+
+    // Every field has a value of its own, so that none can be mixed up.
+    let mut v5 = Dib { bit_count: 24, compression: BI_RGB, ..info }.header();
+    v5[..4].copy_from_slice(&124_u32.to_le_bytes());
+    // Masks, AlphaMask
+    v5.extend((1..=4_u32).flat_map(u32::to_le_bytes));
+    v5.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
+    // Endpoints, GammaRed, GammaGreen, GammaBlue
+    v5.extend((5..=16_u32).flat_map(u32::to_le_bytes));
+    v5.extend(4_u32.to_le_bytes()); // Intent
+    // ProfileData, ProfileSize, Reserved
+    v5.extend((17..=19_u32).flat_map(u32::to_le_bytes));
+    v5.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+
+    for (desc, dib) in [
+        ("BitmapCoreHeader", core),
+        ("BitmapV4Header", v4),
+        ("BitmapV5Header", v5),
+    ] {
+        let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
+
+        assert_eq!(embedded_bmp(&svg)[BMP_FILE_HEADER_SIZE..], dib, "{desc}");
     }
-    .header();
-    dib[..4].copy_from_slice(&108_u32.to_le_bytes());
-    dib.extend(MASKS_565.concat());
-    dib.extend(0_u32.to_le_bytes()); // AlphaMask
-    dib.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
-    dib.extend([0; 48]); // Endpoints, GammaRed, GammaGreen, GammaBlue
-    dib.extend([0x00, 0xF8, 0x1F, 0x00]);
-
-    let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
-    let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
-        .expect("conversion failed");
-
-    assert_eq!(embedded_bmp(&svg)[14..], dib);
 }
 
 /// None of these files is larger than a few hundred bytes, so whatever the

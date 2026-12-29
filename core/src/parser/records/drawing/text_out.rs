@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_TEXTOUT Record outputs a character string at the specified location
 /// by using the font, background color, and text color that are defined in the
 /// playback device context.
@@ -23,7 +21,7 @@ pub struct META_TEXTOUT {
     /// null-terminated, because StringLength specifies the length of the
     /// string. The string is written at the location specified by the XStart
     /// and YStart fields.
-    pub string: Vec<u8>,
+    pub string: crate::imports::Vec<u8>,
     /// YStart (2 bytes): A 16-bit signed integer that defines the vertical
     /// (y-axis) coordinate, in logical units, of the point where drawing is to
     /// start.
@@ -63,11 +61,11 @@ impl META_TEXTOUT {
             string_length,
         )?;
 
-        // Pad to 2-byte boundary if string_length is odd.
         // Compute in usize to avoid i16 overflow (e.g. 32767 + 1).
-        let string_len = string_length as usize + (string_length as usize % 2);
+        let padded_length =
+            string_length as usize + (string_length as usize % 2);
 
-        let string = read_bytes_field(buf, &mut record_size, string_len)?;
+        let string = read_bytes_field(buf, &mut record_size, padded_length)?;
         let y_start = read_field(buf, &mut record_size)?;
         let x_start = read_field(buf, &mut record_size)?;
 
@@ -82,7 +80,9 @@ impl META_TEXTOUT {
             x_start,
         })
     }
+}
 
+impl META_TEXTOUT {
     /// Converts the string to UTF-8 using the specified character set.
     ///
     /// # Arguments
@@ -95,7 +95,7 @@ impl META_TEXTOUT {
     pub fn into_utf8(
         &self,
         charset: crate::parser::CharacterSet,
-    ) -> Result<String, crate::parser::ParseError> {
+    ) -> Result<crate::imports::String, crate::parser::ParseError> {
         crate::parser::bytes_into_utf8(&self.string, charset)
     }
 }
@@ -118,44 +118,29 @@ mod tests {
     }
 
     #[test]
-    fn parse_even_length_string() {
-        let text = b"Hi";
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&2_i16.to_le_bytes());
-        payload.extend_from_slice(text);
-        payload.extend_from_slice(&50_i16.to_le_bytes());
-        payload.extend_from_slice(&100_i16.to_le_bytes());
-        let data = build_record(
-            7,
-            crate::parser::RecordType::META_TEXTOUT as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_TEXTOUT::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.string_length, 2);
-        assert_eq!(&record.string, text);
-        assert_eq!(record.y_start, 50);
-        assert_eq!(record.x_start, 100);
-    }
+    fn parse_string() {
+        for (words, string_length, string, y_start, x_start) in [
+            (7, 2_i16, &b"Hi"[..], 50_i16, 100_i16),
+            // An odd length is followed by padding.
+            (8, 3, b"ABC\0", 10, 20),
+        ] {
+            let mut payload = crate::imports::Vec::new();
+            payload.extend_from_slice(&string_length.to_le_bytes());
+            payload.extend_from_slice(string);
+            payload.extend_from_slice(&y_start.to_le_bytes());
+            payload.extend_from_slice(&x_start.to_le_bytes());
+            let data = build_record(
+                words,
+                crate::parser::RecordType::META_TEXTOUT as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record = META_TEXTOUT::parse(&mut reader, rs, rf).unwrap();
 
-    #[test]
-    fn parse_odd_length_string() {
-        let text = b"ABC";
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&3_i16.to_le_bytes());
-        payload.extend_from_slice(text);
-        payload.push(0x00); // padding
-        payload.extend_from_slice(&10_i16.to_le_bytes());
-        payload.extend_from_slice(&20_i16.to_le_bytes());
-        let data = build_record(
-            8,
-            crate::parser::RecordType::META_TEXTOUT as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_TEXTOUT::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.string_length, 3);
-        assert_eq!(record.string.len(), 4);
-        assert_eq!(&record.string[..3], text);
+            assert_eq!(record.string_length, string_length);
+            assert_eq!(record.string, string);
+            assert_eq!(record.y_start, y_start);
+            assert_eq!(record.x_start, x_start);
+        }
     }
 }

@@ -1,5 +1,5 @@
 /// The META_BITBLT Record specifies the transfer of a block of pixels according
-/// to a raster operation.The destination of the transfer is the current output
+/// to a raster operation. The destination of the transfer is the current output
 /// region in the playback device context.
 ///
 /// There are two forms of META_BITBLT, one which specifies a bitmap as the
@@ -112,37 +112,44 @@ impl META_BITBLT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_BITBLT,
         )?;
 
-        let raster_operation = read_with(
+        let raster_operation = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::TernaryRasterOperation::parse,
         )?;
-        let y_src = read_field(buf, &mut record_size)?;
-        let x_src = read_field(buf, &mut record_size)?;
+        let y_src = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x_src = crate::parser::records::read_field(buf, &mut record_size)?;
 
-        let bitmap_specified =
-            u32::from(record_size) != u32::from((record_function >> 8) + 3);
-        let reserved = if bitmap_specified {
-            [0; 2]
+        let reserved = super::read_reserved_without_bitmap(
+            buf,
+            &mut record_size,
+            record_function,
+        )?;
+        let height = crate::parser::records::read_field(buf, &mut record_size)?;
+        let width = crate::parser::records::read_field(buf, &mut record_size)?;
+        let y_dest = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x_dest = crate::parser::records::read_field(buf, &mut record_size)?;
+
+        let record = if let Some(reserved) = reserved {
+            Self::WithoutBitmap {
+                record_size,
+                record_function,
+                raster_operation,
+                y_src,
+                x_src,
+                reserved,
+                height,
+                width,
+                y_dest,
+                x_dest,
+            }
         } else {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-            record_size.consume(c);
-            v
-        };
-        let height = read_field(buf, &mut record_size)?;
-        let width = read_field(buf, &mut record_size)?;
-        let y_dest = read_field(buf, &mut record_size)?;
-        let x_dest = read_field(buf, &mut record_size)?;
-
-        let record = if bitmap_specified {
-            let target = read_with(
+            let target = crate::parser::records::read_with(
                 buf,
                 &mut record_size,
                 crate::parser::Bitmap16::parse,
@@ -159,19 +166,6 @@ impl META_BITBLT {
                 y_dest,
                 x_dest,
                 target,
-            }
-        } else {
-            Self::WithoutBitmap {
-                record_size,
-                record_function,
-                raster_operation,
-                y_src,
-                x_src,
-                reserved,
-                height,
-                width,
-                y_dest,
-                x_dest,
             }
         };
 

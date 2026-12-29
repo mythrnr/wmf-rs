@@ -46,22 +46,20 @@ impl META_PATBLT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_PATBLT,
         )?;
 
-        let raster_operation = read_with(
+        let raster_operation = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::TernaryRasterOperation::parse,
         )?;
-        let height = read_field(buf, &mut record_size)?;
-        let width = read_field(buf, &mut record_size)?;
-        let y_left = read_field(buf, &mut record_size)?;
-        let x_left = read_field(buf, &mut record_size)?;
+        let height = crate::parser::records::read_field(buf, &mut record_size)?;
+        let width = crate::parser::records::read_field(buf, &mut record_size)?;
+        let y_left = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x_left = crate::parser::records::read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

@@ -9,11 +9,11 @@ pub enum LogBrush {
         color_ref: crate::parser::ColorRef,
         brush_hatch: crate::parser::HatchStyle,
     },
+    Null,
     Pattern,
     Solid {
         color_ref: crate::parser::ColorRef,
     },
-    Null,
 }
 
 impl LogBrush {
@@ -25,51 +25,61 @@ impl LogBrush {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        let (style, mut consumed_bytes) =
-            crate::parser::BrushStyle::parse(buf)?;
+        use crate::parser::records::{discard_bytes, read_with};
+
+        const BRUSH_HATCH_SIZE: usize = 2;
+        const COLOR_REF_SIZE: usize = size_of::<crate::parser::ColorRef>();
+        /// The size of the fields that a brush without a color ignores.
+        const IGNORED_FIELDS_SIZE: usize = COLOR_REF_SIZE + BRUSH_HATCH_SIZE;
+
+        let mut consumed_bytes: usize = 0;
+        let style = read_with(
+            buf,
+            &mut consumed_bytes,
+            crate::parser::BrushStyle::parse,
+        )?;
         let v = match style {
             crate::parser::BrushStyle::BS_DIBPATTERN => {
-                let (_, c) = crate::parser::read::<R, 6>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, IGNORED_FIELDS_SIZE)?;
 
                 Self::DIBPattern
             }
             crate::parser::BrushStyle::BS_DIBPATTERNPT => {
-                let (_, c) = crate::parser::read::<R, 6>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, IGNORED_FIELDS_SIZE)?;
 
                 Self::DIBPatternPT
             }
             crate::parser::BrushStyle::BS_HATCHED => {
-                let (
-                    (color_ref, color_ref_bytes),
-                    (brush_hatch, brush_hatch_bytes),
-                ) = (
-                    crate::parser::ColorRef::parse(buf)?,
-                    crate::parser::HatchStyle::parse(buf)?,
-                );
-                consumed_bytes += color_ref_bytes + brush_hatch_bytes;
+                let color_ref = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::ColorRef::parse,
+                )?;
+                let brush_hatch = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::HatchStyle::parse,
+                )?;
 
                 Self::Hatched { color_ref, brush_hatch }
             }
             crate::parser::BrushStyle::BS_PATTERN => {
-                let (_, c) = crate::parser::read::<R, 6>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, IGNORED_FIELDS_SIZE)?;
 
                 Self::Pattern
             }
             crate::parser::BrushStyle::BS_SOLID => {
-                let ((color_ref, color_ref_bytes), (_, c)) = (
-                    crate::parser::ColorRef::parse(buf)?,
-                    crate::parser::read::<R, 2>(buf)?,
-                );
-                consumed_bytes += color_ref_bytes + c;
+                let color_ref = read_with(
+                    buf,
+                    &mut consumed_bytes,
+                    crate::parser::ColorRef::parse,
+                )?;
+                discard_bytes(buf, &mut consumed_bytes, BRUSH_HATCH_SIZE)?;
 
                 Self::Solid { color_ref }
             }
             crate::parser::BrushStyle::BS_NULL => {
-                let (_, c) = crate::parser::read::<R, 6>(buf)?;
-                consumed_bytes += c;
+                discard_bytes(buf, &mut consumed_bytes, IGNORED_FIELDS_SIZE)?;
 
                 Self::Null
             }

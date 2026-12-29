@@ -11,48 +11,43 @@ pub use self::{
     bitmap::*, control::*, drawing::*, escape::*, object::*, state::*,
 };
 
-// ---------------------------------------------------------------------------
-// RecordReader: keeps a record parser within its record
-// ---------------------------------------------------------------------------
+/// Abstract interface for tracking how many bytes have been consumed from
+/// a buffer. Implemented for both `RecordSize` (used by record parsers
+/// that have a known frame) and `usize` (used by object/control parsers
+/// that just thread a counter through the call graph).
+pub(crate) trait ConsumeTracker {
+    fn track(&mut self, consumed_bytes: usize);
+}
 
-/// Ends where the record ends.
+impl ConsumeTracker for usize {
+    #[inline]
+    fn track(&mut self, consumed_bytes: usize) {
+        *self += consumed_bytes;
+    }
+}
+
+/// Shows binary data, which can have megabytes, only by its size.
+pub(crate) struct DebugSize(pub usize);
+
+impl core::fmt::Debug for DebugSize {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "\"[u8; {}]\"", self.0)
+    }
+}
+
+/// `Display`-only wrapper around a `u16` that emits `{:#06X}`.
 ///
-/// The parsers compare what they have read with the size of the record only
-/// after they have read it. Counts inside a record can claim gigabytes, which
-/// a reader over a stream might deliver.
-pub(crate) struct RecordReader<'a, R> {
-    buf: &'a mut R,
-    remaining: usize,
-}
+/// Lets `tracing::instrument(fields(record_function = %...))` format the value
+/// lazily inside the subscriber, without allocating a `String` on every parse.
+#[doc(hidden)]
+pub struct HexU16(pub u16);
 
-impl<'a, R> RecordReader<'a, R> {
-    /// Provides what is left of the record of `record_size`.
-    pub(crate) fn new(buf: &'a mut R, record_size: RecordSize) -> Self {
-        Self { buf, remaining: record_size.remaining_bytes() }
+impl core::fmt::Display for HexU16 {
+    #[inline]
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:#06X}", self.0)
     }
 }
-
-impl<R: crate::Read> embedded_io::ErrorType for RecordReader<'_, R> {
-    type Error = R::Error;
-}
-
-impl<R: crate::Read> crate::Read for RecordReader<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        let len = buf.len().min(self.remaining);
-        if len == 0 {
-            return Ok(0);
-        }
-
-        let read = self.buf.read(&mut buf[..len])?;
-        self.remaining = self.remaining.saturating_sub(read);
-
-        Ok(read)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// RecordSize: the central record-frame primitive
-// ---------------------------------------------------------------------------
 
 /// A 32-bit unsigned integer that defines the number of 16-bit WORD structures,
 /// defined in [MS-DTYP] section 2.2.61, in the record.
@@ -67,6 +62,14 @@ pub struct RecordSize {
 }
 
 impl RecordSize {
+    /// The size of RecordSize and RecordFunction in WORDs, which every
+    /// record has.
+    const HEADER_WORDS: u32 = 3;
+    /// Maximum allowed record size in WORDs.
+    /// 32 MW (64 MB) is far beyond any practical WMF record and guards
+    /// against crafted inputs that would cause excessive resource usage.
+    pub(crate) const MAX_RECORD_WORDS: u32 = 32 * 1024 * 1024;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
@@ -75,19 +78,14 @@ impl RecordSize {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<Self, crate::parser::ParseError> {
-        /// Maximum allowed record size in WORDs.
-        /// 32 MW (64 MB) is far beyond any practical WMF record and guards
-        /// against crafted inputs that would cause excessive resource usage.
-        const MAX_RECORD_WORDS: u32 = 32 * 1024 * 1024;
-
         let (v, c) = <u32 as crate::parser::ReadLeField>::read_le(buf)?;
 
-        // Minimum record is 3 WORDs (RecordSize: 2 + RecordFunction: 1).
-        if v < 3 {
+        if v < Self::HEADER_WORDS {
             return Err(crate::parser::ParseError::UnexpectedPattern {
                 cause: alloc::format!(
                     "record size {v:#010X} is smaller than minimum header \
-                     size (0x00000003)",
+                     size ({:#010X})",
+                    Self::HEADER_WORDS,
                 )
                 .into(),
             });
@@ -96,7 +94,7 @@ impl RecordSize {
         crate::parser::ParseError::expect_le(
             "record_size (words)",
             v,
-            MAX_RECORD_WORDS,
+            Self::MAX_RECORD_WORDS,
         )?;
 
         Ok(Self { size_words: v, consumed_bytes: c })
@@ -111,12 +109,9 @@ impl RecordSize {
     pub fn from_raw(words: u32) -> Self {
         Self { size_words: words, consumed_bytes: 0 }
     }
+}
 
-    #[inline]
-    pub fn word_size(&self) -> usize {
-        self.size_words as usize
-    }
-
+impl RecordSize {
     #[inline]
     pub fn byte_count(&self) -> usize {
         // `parse` already rejects `size_words` above
@@ -127,18 +122,13 @@ impl RecordSize {
     }
 
     #[inline]
-    pub fn consumed_bytes(&self) -> usize {
-        self.consumed_bytes
-    }
-
-    #[inline]
     pub fn consume(&mut self, consumed_bytes: usize) {
         self.consumed_bytes += consumed_bytes;
     }
 
     #[inline]
-    pub fn remaining_bytes(&self) -> usize {
-        self.byte_count().saturating_sub(self.consumed_bytes)
+    pub fn consumed_bytes(&self) -> usize {
+        self.consumed_bytes
     }
 
     /// Returns true if consumed_bytes has exceeded byte_count,
@@ -151,6 +141,16 @@ impl RecordSize {
     #[inline]
     pub fn remaining(&self) -> bool {
         !self.is_overrun() && self.remaining_bytes() > 0
+    }
+
+    #[inline]
+    pub fn remaining_bytes(&self) -> usize {
+        self.byte_count().saturating_sub(self.consumed_bytes)
+    }
+
+    #[inline]
+    pub fn word_size(&self) -> usize {
+        self.size_words as usize
     }
 }
 
@@ -176,38 +176,18 @@ impl core::fmt::Debug for RecordSize {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Display-only helpers used by the per-record `tracing::instrument`
-// ---------------------------------------------------------------------------
-
-/// `Display`-only wrapper around a `u16` that emits `{:#06X}`.
-///
-/// `tracing::instrument(fields(record_function = %...))` previously
-/// passed `format!("{record_function:#06X}")`, which allocated a
-/// `String` on every parse just to feed `tracing`'s `Display`
-/// recorder. Wrapping the raw `u16` in this newtype lets the macro
-/// hand `tracing` a `Display` impl directly so the formatting
-/// happens lazily inside the subscriber, without an intermediate
-/// heap allocation. The visible output (`0xNNNN`) is preserved.
-#[doc(hidden)]
-pub struct HexU16(pub u16);
-
-impl core::fmt::Display for HexU16 {
+impl ConsumeTracker for crate::parser::RecordSize {
     #[inline]
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{:#06X}", self.0)
+    fn track(&mut self, consumed_bytes: usize) {
+        self.consume(consumed_bytes);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Field-read helpers shared by every record / object parser
-// ---------------------------------------------------------------------------
 
 /// Read a fixed-width little-endian integer field, advance the `tracker`
 /// by the number of bytes consumed, and return the value.
 ///
 /// Collapses the recurring three-step pattern in record parsers
-/// (call `read_<ty>_from_le_bytes`, capture both value and byte count,
+/// (call `ReadLeField::read_le`, capture both value and byte count,
 /// then advance the byte counter) so the byte-count bookkeeping cannot
 /// drift from the actual read. The tracker can be either a `RecordSize`
 /// (record parsers) or a plain `usize` counter (object/control parsers).
@@ -222,9 +202,7 @@ where
     R: crate::Read,
     T: crate::parser::ReadLeField,
 {
-    let (v, c) = T::read_le(buf)?;
-    tracker.track(c);
-    Ok(v)
+    read_with(buf, tracker, |b| Ok(T::read_le(b)?))
 }
 
 /// Run a composite parser that returns `(value, consumed_bytes)` and
@@ -232,7 +210,7 @@ where
 /// (e.g. `ColorRef::parse`) that already follow the `(T, usize)`
 /// convention but cannot satisfy the `ReadLeField` bound.
 #[inline]
-pub(in crate::parser) fn read_with<R, T, F>(
+pub(crate) fn read_with<R, T, F>(
     buf: &mut R,
     tracker: &mut impl crate::parser::ConsumeTracker,
     parser: F,
@@ -246,10 +224,22 @@ where
     Ok(v)
 }
 
+/// Read a fixed-length byte array and advance the `tracker` accordingly.
+#[inline]
+pub(crate) fn read_array<R, const N: usize>(
+    buf: &mut R,
+    tracker: &mut impl crate::parser::ConsumeTracker,
+) -> Result<[u8; N], crate::parser::ParseError>
+where
+    R: crate::Read,
+{
+    read_with(buf, tracker, |b| Ok(crate::parser::read(b)?))
+}
+
 /// Read a variable-length byte buffer of `len` bytes and advance the
 /// `tracker` accordingly.
 #[inline]
-pub(in crate::parser) fn read_bytes_field<R>(
+pub(crate) fn read_bytes_field<R>(
     buf: &mut R,
     tracker: &mut impl crate::parser::ConsumeTracker,
     len: usize,
@@ -257,9 +247,7 @@ pub(in crate::parser) fn read_bytes_field<R>(
 where
     R: crate::Read,
 {
-    let (v, c) = crate::parser::read_variable(buf, len)?;
-    tracker.track(c);
-    Ok(v)
+    read_with(buf, tracker, |b| Ok(crate::parser::read_variable(b, len)?))
 }
 
 /// Check lower byte MUST match the lower byte of the RecordType Enumeration
@@ -268,21 +256,19 @@ fn check_lower_byte_matches(
     record_function: u16,
     record_type: crate::parser::RecordType,
 ) -> Result<(), crate::parser::ParseError> {
+    const LOWER_BYTE_MASK: u16 = 0x00FF;
+
     crate::parser::ParseError::expect_eq(
         "record_function (low byte)",
-        record_function & 0x00FF,
-        (record_type as u16) & 0x00FF,
+        record_function & LOWER_BYTE_MASK,
+        (record_type as u16) & LOWER_BYTE_MASK,
     )
 }
 
 /// Drains and discards any unread payload bytes for a record.
-///
-/// All call sites discard the bytes anyway, so the function returns
-/// `()` on success rather than handing back an empty `Vec` and a
-/// byte count that the previous signature implied carried a payload.
-fn consume_remaining_bytes<R: crate::Read>(
+pub(crate) fn consume_remaining_bytes<R: crate::Read>(
     buf: &mut R,
-    record_size: crate::parser::RecordSize,
+    mut record_size: crate::parser::RecordSize,
 ) -> Result<(), crate::parser::ParseError> {
     crate::parser::ParseError::expect_le(
         "consumed_bytes",
@@ -290,38 +276,46 @@ fn consume_remaining_bytes<R: crate::Read>(
         record_size.byte_count() as u64,
     )?;
 
-    let remaining = record_size.remaining_bytes();
-    if remaining == 0 {
+    let remaining_bytes = record_size.remaining_bytes();
+    discard_bytes(buf, &mut record_size, remaining_bytes)
+}
+
+/// Reads and discards `len` bytes, and advances the `tracker` accordingly.
+pub(crate) fn discard_bytes<R: crate::Read>(
+    buf: &mut R,
+    tracker: &mut impl crate::parser::ConsumeTracker,
+    len: usize,
+) -> Result<(), crate::parser::ParseError> {
+    if len == 0 {
         return Ok(());
     }
 
-    // Discard remaining bytes in fixed-size chunks to avoid
-    // large allocations from crafted RecordSize values.
+    // Discard in fixed-size chunks to avoid large allocations from
+    // crafted sizes.
     let mut discarded = 0;
-    let mut chunk = [0u8; 4096];
+    let mut chunk = [0u8; crate::parser::READ_CHUNK_SIZE];
 
-    while discarded < remaining {
-        let to_read = core::cmp::min(remaining - discarded, chunk.len());
+    while discarded < len {
+        let to_read = core::cmp::min(len - discarded, chunk.len());
 
         crate::parser::read_exact(buf, &mut chunk[..to_read])?;
         discarded += to_read;
     }
 
+    tracker.track(len);
     Ok(())
 }
 
 /// Test helpers for record parsing tests.
 #[cfg(test)]
-pub(crate) mod test_helpers {
-    use crate::imports::*;
-
+mod test_helpers {
     /// Build a record binary payload.
     pub fn build_record(
         word_count: u32,
         record_function: u16,
         payload: &[u8],
-    ) -> Vec<u8> {
-        let mut data = Vec::new();
+    ) -> crate::imports::Vec<u8> {
+        let mut data = crate::imports::Vec::new();
         data.extend_from_slice(&word_count.to_le_bytes());
         data.extend_from_slice(&record_function.to_le_bytes());
         data.extend_from_slice(payload);
@@ -345,22 +339,21 @@ pub(crate) mod test_helpers {
     /// zero byte so the resulting record stays word-aligned, mirroring
     /// real-world WMF encoders.
     pub fn build_escape_record(
-        escape_id: u16,
+        escape_id: crate::parser::MetafileEscapes,
         byte_count: u16,
         payload: &[u8],
-    ) -> Vec<u8> {
-        let mut inner = Vec::new();
-        inner.extend_from_slice(&escape_id.to_le_bytes());
+    ) -> crate::imports::Vec<u8> {
+        let mut inner = crate::imports::Vec::new();
+        inner.extend_from_slice(&(escape_id as u16).to_le_bytes());
         inner.extend_from_slice(&byte_count.to_le_bytes());
         inner.extend_from_slice(payload);
-        // RecordSize (4 bytes) + record_function (2 bytes) + inner
-        // payload. Pad to an even length so the WORD-based size below
-        // can swallow the whole record.
-        let total_len = 4 + 2 + inner.len();
-        if total_len % 2 != 0 {
+        // Pad to an even length so the WORD-based size below can swallow the
+        // whole record.
+        if inner.len() % 2 != 0 {
             inner.push(0);
         }
-        let word_count = ((4 + 2 + inner.len()) / 2) as u32;
+        let word_count =
+            super::RecordSize::HEADER_WORDS + (inner.len() / 2) as u32;
         build_record(
             word_count,
             crate::parser::RecordType::META_ESCAPE as u16,
@@ -382,7 +375,6 @@ pub(crate) mod test_helpers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::imports::*;
 
     #[test]
     fn record_size_remaining_bytes_saturates() {
@@ -392,7 +384,6 @@ mod tests {
         assert_eq!(rs.byte_count(), 6);
         rs.consume(6);
         assert_eq!(rs.remaining_bytes(), 0);
-        // Over-consume: remaining_bytes saturates to 0.
         rs.consume(10);
         assert_eq!(rs.remaining_bytes(), 0);
     }
@@ -402,7 +393,6 @@ mod tests {
         let data = 3_u32.to_le_bytes(); // byte_count = 6
         let mut reader = &data[..];
         let mut rs = RecordSize::parse(&mut reader).unwrap();
-        // Simulate consuming more than byte_count.
         rs.consume(100);
         let mut empty: &[u8] = &[];
         assert!(
@@ -450,7 +440,7 @@ mod tests {
     #[test]
     fn read_field_reads_and_consumes() -> Result<(), crate::parser::ParseError>
     {
-        let mut data = Vec::new();
+        let mut data = crate::imports::Vec::new();
         data.extend_from_slice(&0x12_u8.to_le_bytes());
         data.extend_from_slice(&(-2_i8).to_le_bytes());
         data.extend_from_slice(&0xABCD_u16.to_le_bytes());
