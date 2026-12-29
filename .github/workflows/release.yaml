@@ -49,6 +49,10 @@ jobs:
         uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
         with:
           persist-credentials: false
+          # A manual run starts from the default branch unless another ref
+          # is picked, and that branch can be ahead of the tag while its
+          # version is still the same. Always build the tagged commit.
+          ref: "refs/tags/${{ env.RELEASE_VERSION }}"
 
       - name: "Verify the release version equals the workspace version"
         run: |
