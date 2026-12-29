@@ -31,13 +31,120 @@ fn large_wmf() -> Vec<u8> {
 
 /// Runs wmf-cli in `directory` and returns whether it succeeded.
 fn run(directory: &std::path::Path, args: &[&str]) -> bool {
-    std::process::Command::new(env!("CARGO_BIN_EXE_wmf-cli"))
-        .args(args)
-        .current_dir(directory)
+    wmf_cli(directory, args).output().unwrap().status.success()
+}
+
+/// Returns what was logged.
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Prepares a run in `directory` that does not inherit the log filter of the
+/// environment.
+fn wmf_cli(
+    directory: &std::path::Path,
+    args: &[&str],
+) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wmf-cli"));
+    command.args(args).current_dir(directory).env_remove("RUST_LOG");
+    command
+}
+
+/// Nothing can be lost in a device, so it can be both.
+#[cfg(unix)]
+#[test]
+fn device_can_be_input_and_output() {
+    let directory = create_directory("same_device");
+
+    let output = wmf_cli(&directory, &["-i", "/dev/null", "-o", "/dev/null"])
         .output()
-        .unwrap()
-        .status
-        .success()
+        .unwrap();
+
+    // The input is empty, so the conversion itself fails.
+    let log = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{log}");
+    assert!(!log.contains("must be different files"), "{log}");
+}
+
+#[test]
+fn errors_are_logged_whatever_the_environment_filters() {
+    let directory = create_directory("error_filter");
+
+    for filter in ["", "other=info", "other=off"] {
+        for flags in [&[][..], &["--quiet"], &["--verbose"]] {
+            let args = [&["-i", "missing.wmf"], flags].concat();
+            let output = wmf_cli(&directory, &args)
+                .env("RUST_LOG", filter)
+                .output()
+                .unwrap();
+
+            let log = stderr(&output);
+            assert_eq!(output.status.code(), Some(1), "{filter} {flags:?}");
+            assert!(log.contains(" ERROR "), "{filter} {flags:?}: {log}");
+        }
+    }
+}
+
+/// With `--quiet`, the error is all there is to tell what went wrong.
+#[test]
+fn errors_name_the_file_that_failed() {
+    let directory = create_directory("error_names_file");
+    std::fs::create_dir(directory.join("directory")).unwrap();
+
+    for (input, path, expected) in [
+        ("missing.wmf", "given.svg", "failed to read missing.wmf"),
+        ("valid.wmf", "missing/a.svg", "failed to create missing/a.svg"),
+        ("valid.wmf", "directory", "failed to create directory"),
+    ] {
+        let output = wmf_cli(&directory, &["-i", input, "-o", path, "--quiet"])
+            .output()
+            .unwrap();
+
+        let log = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{expected}: {log}");
+        assert!(log.contains(expected), "{expected}: {log}");
+    }
+}
+
+/// The path says nothing about the file behind it, only the opened input
+/// does.
+#[cfg(unix)]
+#[test]
+fn file_behind_stdin_is_not_overwritten() {
+    let directory = create_directory("same_file_stdin");
+    let input = directory.join("valid.wmf");
+
+    let output = wmf_cli(&directory, &["-i", "/dev/stdin", "-o", "valid.wmf"])
+        .stdin(std::fs::File::open(&input).unwrap())
+        .output()
+        .unwrap();
+
+    let log = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{log}");
+    assert!(log.contains("must be different files"), "{log}");
+    assert_eq!(std::fs::read(&input).unwrap(), WMF);
+}
+
+/// An SVG that goes to stdout is only intact if nothing else is written
+/// there. `/dev/stdout` is not opened here, because sandboxes may forbid it.
+#[test]
+fn flags_select_what_is_logged_to_stderr() {
+    let directory = create_directory("log_level");
+
+    for (flags, info, debug) in [
+        (&[][..], true, false),
+        (&["--quiet"], false, false),
+        (&["--verbose"], true, true),
+    ] {
+        let args = [&["-i", "valid.wmf", "-o", "given.svg"], flags].concat();
+        let output = wmf_cli(&directory, &args).output().unwrap();
+
+        let log = stderr(&output);
+        assert!(output.status.success(), "{flags:?}: {log}");
+        assert!(output.stdout.is_empty(), "{flags:?}");
+        assert_eq!(log.contains(" INFO "), info, "{flags:?}: {log}");
+        assert_eq!(log.contains(" DEBUG "), debug, "{flags:?}: {log}");
+    }
 }
 
 /// Whoever prepares a directory can also link the default name to a file of
@@ -85,6 +192,70 @@ fn hard_link_is_written_through_only_if_named() {
             "case {i}: {}: target was overwritten",
             case.desc,
         );
+    }
+}
+
+#[test]
+fn input_is_not_overwritten() {
+    let directory = create_directory("same_file");
+    std::fs::create_dir(directory.join("sub")).unwrap();
+    let input = directory.join("valid.wmf");
+
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(&input, directory.join("hard.svg")).unwrap();
+        std::os::unix::fs::symlink("valid.wmf", directory.join("link.svg"))
+            .unwrap();
+    }
+
+    let mut outputs = vec![
+        "valid.wmf",
+        "./valid.wmf",
+        "sub/../valid.wmf",
+        input.to_str().unwrap(),
+    ];
+    if cfg!(unix) {
+        outputs.extend(["hard.svg", "link.svg"]);
+    }
+
+    for path in outputs {
+        let output = wmf_cli(&directory, &["-i", "valid.wmf", "-o", path])
+            .output()
+            .unwrap();
+
+        let log = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{path}: {log}");
+        assert!(log.contains("must be different files"), "{path}: {log}");
+        assert_eq!(std::fs::read(&input).unwrap(), WMF, "{path}");
+    }
+
+    // The default output is replaced instead of being written to, which
+    // loses the input just the same.
+    let input = directory.join(DEFAULT_OUTPUT);
+    std::fs::write(&input, WMF).unwrap();
+    assert!(!run(&directory, &["-i", DEFAULT_OUTPUT]));
+    assert_eq!(std::fs::read(&input).unwrap(), WMF);
+}
+
+/// As in `wmf-cli --verbose ... 2>&1 | head -1`.
+#[test]
+fn log_without_a_reader_does_not_stop_the_conversion() {
+    let directory = create_directory("log_without_reader");
+
+    for (flags, path) in [
+        (&[][..], "default.svg"),
+        (&["--quiet"], "quiet.svg"),
+        (&["--verbose"], "verbose.svg"),
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+
+        let args = [&["-i", "valid.wmf", "-o", path], flags].concat();
+        let status =
+            wmf_cli(&directory, &args).stderr(writer).status().unwrap();
+
+        assert!(status.success(), "{flags:?}: {status}");
+        assert!(directory.join(path).exists(), "{flags:?}");
     }
 }
 
@@ -154,7 +325,7 @@ fn partial_output_is_removed_unless_it_is_a_link() {
             .arg(env!("CARGO_BIN_EXE_wmf-cli"))
             .args(["-i", "large.wmf", "-o", "given.svg"])
             .current_dir(&directory)
-            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
 
@@ -258,6 +429,21 @@ fn output_is_written_on_success_only() {
             }
         }
     }
+}
+
+#[test]
+fn quiet_and_verbose_exclude_each_other() {
+    let directory = create_directory("quiet_and_verbose");
+
+    let output =
+        wmf_cli(&directory, &["-i", "valid.wmf", "--quiet", "--verbose"])
+            .output()
+            .unwrap();
+
+    let log = stderr(&output);
+    assert_eq!(output.status.code(), Some(2), "{log}");
+    assert!(log.contains("cannot be used with"), "{log}");
+    assert!(!directory.join(DEFAULT_OUTPUT).exists());
 }
 
 /// Whoever prepares a directory must not be able to choose which file gets
