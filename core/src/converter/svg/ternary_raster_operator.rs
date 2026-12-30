@@ -24,12 +24,6 @@ impl Source {
     }
 }
 
-#[derive(Clone, Debug, snafu::prelude::Snafu)]
-pub enum TernaryRasterOperationError {
-    #[snafu(display("no source bitmap specified: {cause}"))]
-    NoSource { cause: String },
-}
-
 pub struct TernaryRasterOperator {
     operation: TernaryRasterOperation,
     x: i16,
@@ -121,14 +115,17 @@ impl TernaryRasterOperator {
         mut self,
         document: &mut Document,
         log_limit: &mut crate::converter::log_limit::LogLimit,
-    ) -> Result<Option<Node>, TernaryRasterOperationError> {
+    ) -> Option<Node> {
         if self.operation.use_source() && self.source.is_none() {
-            return Err(TernaryRasterOperationError::NoSource {
-                cause: format!(
-                    "TernaryRasterOperation {:?} cannot access source bitmap.",
-                    self.operation,
-                ),
-            });
+            if log_limit.allow() {
+                info!(
+                    operation = ?self.operation,
+                    "TernaryRasterOperation is skipped because there is no \
+                     source bitmap",
+                );
+            }
+
+            return None;
         }
 
         let result: Node = match self.operation {
@@ -208,11 +205,11 @@ impl TernaryRasterOperator {
                     );
                 }
 
-                return Ok(None);
+                return None;
             }
         };
 
-        Ok(Some(result))
+        Some(result)
     }
 
     pub fn source_bitmap(mut self, source: DeviceIndependentBitmap) -> Self {

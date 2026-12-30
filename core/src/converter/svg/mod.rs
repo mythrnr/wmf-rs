@@ -120,8 +120,6 @@ impl SVGPlayer {
         // first byte in the original byte sequence. Therefore re-encode
         // each grapheme with the original charset to obtain its byte
         // length, and use the running total as the index into dx.
-        let encoding: &'static encoding_rs::Encoding = charset.into();
-        let is_symbol = charset == crate::parser::CharacterSet::SYMBOL_CHARSET;
 
         // The offset of the grapheme's first byte in the original encoding.
         let mut start: usize = 0;
@@ -144,11 +142,7 @@ impl SVGPlayer {
             // followed by the full width on the trail byte), so
             // summing only the lead byte's entry collapses the next
             // grapheme onto this one.
-            let len = if is_symbol {
-                s.chars().count()
-            } else {
-                encoding.encode(s).0.len()
-            };
+            let len = charset.encoded_len(s);
             let end = start.saturating_add(len);
             cumulative_dx += dx
                 .get(start..end)
@@ -505,10 +499,7 @@ impl SVGPlayer {
         record_number: usize,
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
-        let Some(elem) =
-            operator.run(&mut self.document, &mut self.log_limit).map_err(
-                |err| PlayError::InvalidRecord { cause: err.to_string() },
-            )?
+        let Some(elem) = operator.run(&mut self.document, &mut self.log_limit)
         else {
             return Ok(());
         };

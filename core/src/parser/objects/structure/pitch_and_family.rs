@@ -26,12 +26,15 @@ impl PitchAndFamily {
         let byte: u8 = read_field(buf, &mut consumed_bytes)?;
 
         let family = byte >> 4;
-        let Some(family) = crate::parser::FamilyFont::from_repr(family) else {
-            return Err(crate::parser::ParseError::UnexpectedEnumValue {
-                cause: format!("unexpected value as FamilyFont: {family:#04X}")
-                    .into(),
+        let family = crate::parser::FamilyFont::from_repr(family)
+            .unwrap_or_else(|| {
+                debug!(
+                    family = format!("{family:#04X}"),
+                    "undefined FamilyFont value, falling back to FF_DONTCARE",
+                );
+
+                crate::parser::FamilyFont::FF_DONTCARE
             });
-        };
 
         let pitch = byte & 0b00000011;
         // The PitchFont field is 2 bits, but values beyond the
@@ -62,7 +65,8 @@ mod tests {
         for (byte, family, pitch) in [
             (0x00, FamilyFont::FF_DONTCARE, PitchFont::DEFAULT_PITCH),
             (0x11, FamilyFont::FF_ROMAN, PitchFont::FIXED_PITCH),
-            // An unknown pitch falls back to the default.
+            // Unknown values fall back to the default.
+            (0xF1, FamilyFont::FF_DONTCARE, PitchFont::FIXED_PITCH),
             (0x03, FamilyFont::FF_DONTCARE, PitchFont::DEFAULT_PITCH),
         ] {
             let (actual, consumed) =
@@ -72,17 +76,5 @@ mod tests {
             assert_eq!(actual.pitch, pitch, "{byte:#04X}");
             assert_eq!(consumed, 1, "{byte:#04X}");
         }
-    }
-
-    #[test]
-    fn parse_rejects_unknown_family() {
-        // Family bits = 0xF (no FamilyFont variant defined for that).
-        let data = [0xF0];
-        let mut reader = &data[..];
-        let err = PitchAndFamily::parse(&mut reader).unwrap_err();
-        assert!(matches!(
-            err,
-            crate::parser::ParseError::UnexpectedEnumValue { .. },
-        ));
     }
 }

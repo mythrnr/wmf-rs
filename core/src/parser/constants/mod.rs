@@ -44,6 +44,40 @@ macro_rules! impl_parser {
 
 use impl_parser;
 
+/// For values that nothing is drawn with, so that an unknown one does not make
+/// the whole file unreadable.
+macro_rules! impl_parser_with_default {
+    ($t:ident, $raw:ty) => {
+        impl $t {
+            /// Like `parse`, but returns `default` for an unknown value.
+            pub(crate) fn parse_or<R: $crate::Read>(
+                buf: &mut R,
+                default: Self,
+            ) -> Result<(Self, usize), $crate::parser::ParseError> {
+                let (value, consumed_bytes): ($raw, _) =
+                    <$raw as $crate::parser::ReadLeField>::read_le(buf)?;
+                let v = Self::from_repr(value).unwrap_or_else(|| {
+                    debug!(
+                        %value,
+                        ?default,
+                        ::core::concat!(
+                            "undefined ",
+                            ::core::stringify!($t),
+                            " value, falling back to the default",
+                        ),
+                    );
+
+                    default
+                });
+
+                Ok((v, consumed_bytes))
+            }
+        }
+    };
+}
+
+use impl_parser_with_default;
+
 #[cfg(test)]
 mod tests {
     use crate::imports::*;

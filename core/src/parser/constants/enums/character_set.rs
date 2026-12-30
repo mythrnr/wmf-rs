@@ -59,6 +59,22 @@ pub enum CharacterSet {
 }
 
 crate::parser::constants::impl_parser!(CharacterSet, u8);
+crate::parser::constants::impl_parser_with_default!(CharacterSet, u8);
+
+impl CharacterSet {
+    /// Returns how many bytes `text`, which was decoded with this character
+    /// set, had in the file.
+    pub(crate) fn encoded_len(self, text: &str) -> usize {
+        match self {
+            // Always a single byte per character
+            Self::OEM_CHARSET | Self::SYMBOL_CHARSET => text.chars().count(),
+            Self::JOHAB_CHARSET => {
+                text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+            }
+            _ => <&encoding_rs::Encoding>::from(self).encode(text).0.len(),
+        }
+    }
+}
 
 impl From<CharacterSet> for &'static encoding_rs::Encoding {
     fn from(v: CharacterSet) -> Self {
