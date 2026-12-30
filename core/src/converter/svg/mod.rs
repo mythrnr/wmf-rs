@@ -74,11 +74,9 @@ pub struct SVGPlayer {
     context_current: crate::converter::svg::device_context::DeviceContext,
     document: crate::converter::svg::document::Document,
     log_limit: crate::converter::log_limit::LogLimit,
-    object_selected: crate::converter::SelectedGraphicsObject,
     // Not part of the device context: SAVEDC and RESTOREDC leave the object
     // table alone.
     object_table: GraphicsObjects,
-    current_clip_id: Option<String>,
     // Tracks how many elements have been emitted per WMF record so that
     // `id` attributes stay unique when a single record produces multiple
     // SVG elements (e.g. PIE emits an ellipse and a path).
@@ -190,7 +188,8 @@ impl SVGPlayer {
             return;
         }
 
-        let font_size = self.object_selected.font.svg_font_size();
+        let font_size =
+            self.context_current.object_selected.font.svg_font_size();
         let dx = Self::estimated_text_width(content, font_size).round() as i16;
         self.context_current
             .set_drawing_position(PointS { x: point.x + dx, y: point.y });
@@ -326,6 +325,13 @@ impl SVGPlayer {
         record_number: usize,
         mut element: Node,
     ) -> Result<(), PlayError> {
+        let clip_path = self.context_current.clip.id.as_deref().map(url_string);
+
+        // A clip on the element itself would be transformed as well.
+        if clip_path.is_some() && element.has_attribute("transform") {
+            element = Node::new("g").add(element);
+        }
+
         if record_number > 0 {
             // Append a suffix to second and later elements from the same
             // record to satisfy the SVG `id` uniqueness constraint.
@@ -341,8 +347,8 @@ impl SVGPlayer {
             element = element.set_string("id", id);
         }
 
-        if let Some(ref clip_id) = self.current_clip_id {
-            element = element.set_string("clip-path", url_string(clip_id));
+        if let Some(clip_path) = clip_path {
+            element = element.set_string("clip-path", clip_path);
         }
 
         self.document.push(&element)
@@ -408,7 +414,7 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        self.document.fill(&self.object_selected.brush)
+        self.document.fill(&self.context_current.object_selected.brush)
     }
 
     /// Resolve a brush from the object table by index.
@@ -444,40 +450,56 @@ impl SVGPlayer {
     }
 
     fn selected_brush(&self) -> &Arc<Brush> {
-        &self.object_selected.brush
+        &self.context_current.object_selected.brush
     }
 
     fn selected_pen(&self) -> &crate::parser::Pen {
-        &self.object_selected.pen
+        &self.context_current.object_selected.pen
     }
 
-    /// Clips everything that is drawn from now on with `shape`.
+    /// Clips everything that is drawn from now on with `shape`, and with the
+    /// `clipPath` that has the id `within`.
     fn set_clip_path(
         &mut self,
         id: String,
         shape: Node,
+        within: Option<&str>,
     ) -> Result<(), PlayError> {
-        let clip = Node::new("clipPath").add(shape).set("id", &id);
+        let mut clip = Node::new("clipPath").add(shape).set("id", &id);
+        if let Some(within) = within {
+            clip = clip.set_string("clip-path", url_string(within));
+        }
+
         self.document.define(&clip);
-        self.current_clip_id = Some(id);
+        self.context_current.clip.id = Some(id);
         self.document.check_size()
     }
 
+    /// Limits the clipping region to `rect`, given in SVG units. Rectangles
+    /// that have been excluded stay so.
     fn set_clip_rect(
         &mut self,
         record_number: usize,
-        x: i16,
-        y: i16,
-        width: i16,
-        height: i16,
+        rect: Rect,
     ) -> Result<(), PlayError> {
-        let rect = Node::new("rect")
-            .set("x", x)
-            .set("y", y)
-            .set("width", width)
-            .set("height", height);
+        let shape = Node::new("rect")
+            .set("x", rect.left)
+            .set("y", rect.top)
+            .set("width", i32::from(rect.right) - i32::from(rect.left))
+            .set("height", i32::from(rect.bottom) - i32::from(rect.top));
+        let within = self
+            .context_current
+            .clip
+            .exclusion
+            .as_ref()
+            .map(|(id, _)| id.clone());
 
-        self.set_clip_path(format!("clip{record_number}"), rect)
+        self.context_current.clip.rect = Some(rect);
+        self.set_clip_path(
+            format!("clip{record_number}"),
+            shape,
+            within.as_deref(),
+        )
     }
 
     /// Returns the style that clips a text to `rect`.
@@ -513,7 +535,7 @@ impl SVGPlayer {
             .set("y", point.y)
             .set_string("fill", self.context_current.text_color_as_css_color());
 
-        self.object_selected.font.set_props(text, point)
+        self.context_current.object_selected.font.set_props(text, point)
     }
 
     fn vertical_alignment(mode: u16) -> VerticalTextAlignmentMode {
@@ -547,7 +569,8 @@ impl SVGPlayer {
         content: &str,
         point: &PointS,
     ) -> Node {
-        let font_size = self.object_selected.font.svg_font_size();
+        let font_size =
+            self.context_current.object_selected.font.svg_font_size();
         let bg_fill = if matches!(**self.selected_brush(), Brush::Null) {
             css_color_from_color_ref(&self.context_current.text_bk_color)
         } else {
@@ -1055,34 +1078,36 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_EXCLUDECLIPRECT,
     ) -> Result<Self, PlayError> {
-        // Convert logical coordinates to SVG coordinates so
-        // clipping matches rendered elements. Use
-        // point_s_to_absolute_point directly to avoid
-        // expanding the viewBox for non-drawing geometry.
-        let to_abs = |x, y| {
-            self.context_current.point_s_to_absolute_point(&PointS { x, y })
-        };
-        let tl = to_abs(record.left, record.top);
-        let tr = to_abs(record.right, record.top);
-        let br = to_abs(record.right, record.bottom);
-        let bl = to_abs(record.left, record.bottom);
+        let excluded = self.context_current.rect_to_absolute_rect(&Rect {
+            left: record.left,
+            top: record.top,
+            right: record.right,
+            bottom: record.bottom,
+        });
+
+        // Each exclusion refers to the one before. A file that repeats one
+        // would nest them deeper than renderers can follow.
+        if self.context_current.clip.is_excluded(&excluded) {
+            return Ok(self);
+        }
 
         // Build a clip path that punches the excluded rect as
         // a hole using the even-odd fill rule
         let id = format!("clip_excl{record_number}");
+        let Rect { left, top, right, bottom } = excluded;
         let path_data = format!(
-            "M{min},{min} H{max} V{max} H{min} Z M{} L{} L{} L{} Z",
-            DisplayPoint(&tl),
-            DisplayPoint(&tr),
-            DisplayPoint(&br),
-            DisplayPoint(&bl),
+            "M{min},{min} H{max} V{max} H{min} Z M{left},{top} L{right},{top} \
+             L{right},{bottom} L{left},{bottom} Z",
             min = i16::MIN,
             max = i16::MAX,
         );
         let path = Node::new("path")
             .set_string("d", path_data)
             .set_string("clip-rule", "evenodd");
-        self.set_clip_path(id, path)?;
+        let within = self.context_current.clip.id.take();
+
+        self.context_current.clip.exclusion = Some((id.clone(), excluded));
+        self.set_clip_path(id, path, within.as_deref())?;
 
         Ok(self)
     }
@@ -1117,11 +1142,12 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_EXTTEXTOUT,
     ) -> Result<Self, PlayError> {
-        let font_charset = self.object_selected.font.charset;
+        let font_charset = self.context_current.object_selected.font.charset;
         let text_content = record.into_utf8(font_charset).map_err(|err| {
             PlayError::InvalidRecord { cause: err.to_string() }
         })?;
-        let font_size = self.object_selected.font.svg_font_size();
+        let font_size =
+            self.context_current.object_selected.font.svg_font_size();
         let point = {
             // update_cp == true: already in SVG space, no conversion
             let point = if self.context_current.text_align_update_cp {
@@ -1159,7 +1185,7 @@ impl crate::converter::Player for SVGPlayer {
             point.x,
         );
 
-        let mut styles = self.object_selected.font.styles();
+        let mut styles = self.context_current.object_selected.font.styles();
 
         if let Some(shape_inside) = shape_inside {
             styles.push(shape_inside);
@@ -1304,12 +1330,14 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let META_INTERSECTCLIPRECT { bottom, right, top, left, .. } = record;
 
-        self.context_current.intersect_clipping_region(Rect {
+        let rect = self.context_current.rect_to_absolute_rect(&Rect {
             left,
             top,
             right,
             bottom,
         });
+        let rect = self.context_current.clip.intersection(rect);
+        self.set_clip_rect(record_number, rect)?;
 
         Ok(self)
     }
@@ -1387,33 +1415,29 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_OFFSETCLIPRGN,
     ) -> Result<Self, PlayError> {
-        let Some(ref mut region) = self.context_current.clipping_region else {
+        let Some(rect) = self.context_current.clip.rect.take() else {
             return Ok(self);
         };
 
-        region.left = region.left.saturating_add(record.x_offset);
-        region.right = region.right.saturating_add(record.x_offset);
-        region.top = region.top.saturating_add(record.y_offset);
-        region.bottom = region.bottom.saturating_add(record.y_offset);
-
-        // Copy values before conversion to avoid borrow
-        // conflict with self.context_current
-        let (left, top, right, bottom) =
-            (region.left, region.top, region.right, region.bottom);
-
-        // Convert logical coordinates to SVG coordinates
-        // so clipping matches rendered elements. Use
-        // point_s_to_absolute_point directly to avoid
-        // expanding the viewBox for non-drawing geometry.
-        let tl = self
+        let origin = self
             .context_current
-            .point_s_to_absolute_point(&PointS { x: left, y: top });
-        let br = self
-            .context_current
-            .point_s_to_absolute_point(&PointS { x: right, y: bottom });
+            .point_s_to_absolute_point(&PointS { x: 0, y: 0 });
+        let moved = self.context_current.point_s_to_absolute_point(&PointS {
+            x: record.x_offset,
+            y: record.y_offset,
+        });
+        let x = moved.x.saturating_sub(origin.x);
+        let y = moved.y.saturating_sub(origin.y);
 
-        let (x, y, width, height) = Self::normalized_rect(&tl, &br);
-        self.set_clip_rect(record_number, x, y, width, height)?;
+        // Only the last excluded rectangle is known, so the exclusions cannot
+        // be moved along.
+        self.context_current.clip.exclusion = None;
+        self.set_clip_rect(record_number, Rect {
+            left: rect.left.saturating_add(x),
+            top: rect.top.saturating_add(y),
+            right: rect.right.saturating_add(x),
+            bottom: rect.bottom.saturating_add(y),
+        })?;
 
         Ok(self)
     }
@@ -1939,19 +1963,16 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_SELECTCLIPREGION,
     ) -> Result<Self, PlayError> {
+        self.context_current.clip =
+            crate::converter::svg::device_context::Clip::default();
+
         let object = self.object_table.get(record.region as usize);
 
         if let GraphicsObject::Region(region) = object {
-            let Rect { left, top, right, bottom } = region.bounding_rectangle;
-            self.set_clip_rect(
-                record_number,
-                left,
-                top,
-                right - left,
-                bottom - top,
-            )?;
-        } else {
-            self.current_clip_id = None;
+            let rect = self
+                .context_current
+                .rect_to_absolute_rect(&region.bounding_rectangle);
+            self.set_clip_rect(record_number, rect)?;
         }
 
         Ok(self)
@@ -1971,13 +1992,13 @@ impl crate::converter::Player for SVGPlayer {
 
         match object {
             GraphicsObject::Brush(v) => {
-                self.object_selected.set_brush(v.clone());
+                self.context_current.object_selected.set_brush(v.clone());
             }
             GraphicsObject::Font(v) => {
-                self.object_selected.set_font(v.clone());
+                self.context_current.object_selected.set_font(v.clone());
             }
             GraphicsObject::Pen(v) => {
-                self.object_selected.set_pen(v.clone());
+                self.context_current.object_selected.set_pen(v.clone());
             }
             // Nothing is drawn with the selected palette or region.
             GraphicsObject::Palette | GraphicsObject::Region(_) => {}
@@ -2465,11 +2486,12 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_TEXTOUT,
     ) -> Result<Self, PlayError> {
-        let font_charset = self.object_selected.font.charset;
+        let font_charset = self.context_current.object_selected.font.charset;
         let text_content = record.into_utf8(font_charset).map_err(|err| {
             PlayError::InvalidRecord { cause: err.to_string() }
         })?;
-        let font_size = self.object_selected.font.svg_font_size();
+        let font_size =
+            self.context_current.object_selected.font.svg_font_size();
         let point = self.convert_point_for_text(record.x_start, record.y_start);
         let point = self.context_current.shift_to_baseline(
             &point,
@@ -2478,7 +2500,7 @@ impl crate::converter::Player for SVGPlayer {
         );
 
         let text = self.text_element(&point).add(Node::new_text(&text_content));
-        let mut styles = self.object_selected.font.styles();
+        let mut styles = self.context_current.object_selected.font.styles();
 
         styles.extend(self.context_current.text_spacing_styles());
 

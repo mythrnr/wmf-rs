@@ -98,6 +98,10 @@ impl Node {
         self
     }
 
+    pub fn has_attribute(&self, name: &str) -> bool {
+        self.attrs.contains_key(name)
+    }
+
     pub fn set(self, name: &'static str, value: impl ToString) -> Self {
         self.set_string(name, value.to_string())
     }
