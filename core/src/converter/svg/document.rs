@@ -277,11 +277,11 @@ impl From<&Brush> for Fill {
                         .move_to("0 0")
                         .line_to(format_args!("0 {SIZE}")),
                     crate::parser::HatchStyle::HS_FDIAGONAL => Data::new()
-                        .move_to(format_args!("0 {SIZE}"))
-                        .line_to(format_args!("{SIZE} 0")),
-                    crate::parser::HatchStyle::HS_BDIAGONAL => Data::new()
                         .move_to("0 0")
                         .line_to(format_args!("{SIZE} {SIZE}")),
+                    crate::parser::HatchStyle::HS_BDIAGONAL => Data::new()
+                        .move_to(format_args!("0 {SIZE}"))
+                        .line_to(format_args!("{SIZE} 0")),
                     crate::parser::HatchStyle::HS_CROSS => Data::new()
                         .move_to("0 0")
                         .line_to(format_args!("{SIZE} 0"))

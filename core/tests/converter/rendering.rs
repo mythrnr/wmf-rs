@@ -577,14 +577,14 @@ fn brushes() {
             "Forward diagonal hatch",
             create_brush(BS_HATCHED, 2),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 10 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Backward diagonal hatch",
             create_brush(BS_HATCHED, 3),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 10 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
