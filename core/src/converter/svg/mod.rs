@@ -293,6 +293,42 @@ impl SVGPlayer {
         font_size / 2.0 * f32::from(i16::try_from(text.width()).unwrap_or(1))
     }
 
+    /// Makes sure that a text that has the given width and is aligned at
+    /// `point` is visible. The width can be an estimate, so an extent that the
+    /// file has set takes precedence.
+    fn extend_window_by_text(&mut self, width: f32, point: &PointS) {
+        if self.context_current.window.has_extent {
+            return;
+        }
+
+        let font = &self.context_current.object_selected.font;
+        let (ascent, descent) =
+            crate::converter::svg::device_context::DeviceContext::font_metrics(
+                font.charset,
+            );
+        let height = self.font_size();
+        let left = self.text_start(width, point) - f32::from(point.x);
+        let (x, y) = font.svg_direction();
+
+        for (along, below) in [
+            (left, -ascent * height),
+            (left + width, -ascent * height),
+            (left, descent * height),
+            (left + width, descent * height),
+        ] {
+            let corner_x = f32::from(point.x) + x * along - y * below;
+            let corner_y = f32::from(point.y) + y * along + x * below;
+
+            // Only outwards, because the bounds are whole numbers
+            self.extend_window_by(&Rect {
+                left: corner_x.floor() as i16,
+                top: corner_y.floor() as i16,
+                right: corner_x.ceil() as i16,
+                bottom: corner_y.ceil() as i16,
+            });
+        }
+    }
+
     /// Makes sure that `rect`, given in SVG units, is visible.
     fn extend_window_by(&mut self, rect: &Rect) {
         self.context_current
@@ -485,6 +521,8 @@ impl SVGPlayer {
         opaque: Option<&Rect>,
         clip: Option<&Rect>,
     ) -> Result<(), PlayError> {
+        self.extend_window_by_text(width, point);
+
         // Only the outermost element receives the element id and the clip of
         // the device context.
         let mut element = text;
