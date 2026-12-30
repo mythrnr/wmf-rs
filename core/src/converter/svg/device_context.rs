@@ -254,15 +254,6 @@ impl DeviceContext {
         PointS { x: dx.round() as i16, y: dy.round() as i16 }
     }
 
-    pub fn point_s_to_relative_point(&self, point: &PointS) -> PointS {
-        let point = self.point_s_to_absolute_point(point);
-
-        PointS {
-            x: point.x + self.drawing_position.x,
-            y: point.y + self.drawing_position.y,
-        }
-    }
-
     pub fn poly_fill_rule(&self) -> &'static str {
         match self.poly_fill_mode {
             PolyFillMode::ALTERNATE => "evenodd",
