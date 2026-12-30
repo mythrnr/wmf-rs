@@ -227,6 +227,20 @@ impl DeviceContext {
 }
 
 impl DeviceContext {
+    /// Returns a width and a height, given in logical coordinates, in SVG
+    /// units.
+    pub fn extent_to_absolute_extent(
+        &self,
+        width: i16,
+        height: i16,
+    ) -> (f32, f32) {
+        let (origin_x, origin_y) = self.window.logical_to_device(0.0, 0.0);
+        let (x, y) =
+            self.window.logical_to_device(f32::from(width), f32::from(height));
+
+        ((x - origin_x).abs(), (y - origin_y).abs())
+    }
+
     pub fn point_s_to_absolute_point(&self, point: &PointS) -> PointS {
         // Widen to f32 before subtraction to avoid i16
         // overflow. i16 values fit in f32 without precision

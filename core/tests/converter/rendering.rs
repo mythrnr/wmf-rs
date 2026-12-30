@@ -221,24 +221,31 @@ fn shapes() {
             "Arc above 180 degrees",
             with_bounds(RecordType::META_ARC, &[50, 100, 20, 55]),
             Ok(
-                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 55 20 A 45 30 0 1 0 100 50" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><path d="M 55 20 A 45 30 0 1 0 100 50" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
             ),
         ),
         case(
-            "Arc and the line from its end",
+            "Arc does not move the current position",
             vec![
                 with_bounds(RecordType::META_ARC, &[20, 55, 50, 100]).concat(),
                 record(META_LINETO, &[1, 2]),
             ],
             Ok(
-                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 55 20 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20" fill="none" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 0 0 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            ),
+        ),
+        case(
+            "Arc without a width",
+            vec![record(RecordType::META_ARC, &[1, 2, 3, 4, 80, 10, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
             ),
         ),
         case(
             "Chord",
             with_bounds(META_CHORD, &[20, 55, 50, 100]),
             Ok(
-                r##"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 1 55 20 L 55 50 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
             ),
         ),
         case(
@@ -252,7 +259,7 @@ fn shapes() {
             "Ellipse",
             with_bounds(RecordType::META_ELLIPSE, &[]),
             Ok(
-                r##"<svg viewBox="0 0 55 50" xmlns="http://www.w3.org/2000/svg"><ellipse cx="55" cy="50" fill="none" fill-rule="evenodd" id="elem1" rx="45" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><ellipse cx="55" cy="50" fill="none" fill-rule="evenodd" id="elem1" rx="45" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
@@ -263,13 +270,20 @@ fn shapes() {
             ),
         ),
         case(
-            "Pie and the line from its end",
+            "Pie without a height",
+            vec![record(RecordType::META_PIE, &[1, 2, 3, 4, 20, 100, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Pie does not move the current position",
             vec![
                 with_bounds(RecordType::META_PIE, &[20, 55, 50, 100]).concat(),
                 record(META_LINETO, &[1, 2]),
             ],
             Ok(
-                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><ellipse cx="55" cy="50" fill="none" fill-rule="evenodd" id="elem1" rx="45" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse><path d="M 100 50 L 55 50 L 55 20" fill="none" id="elem1-1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 55 20 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+                r##"<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M 100 50 A 45 30 0 0 0 55 20 L 55 50 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><path d="M 0 0 L 2 1" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
             ),
         ),
         case(
@@ -358,7 +372,7 @@ fn shapes() {
             "Rounded rectangle",
             with_bounds(RecordType::META_ROUNDRECT, &[6, 8]),
             Ok(
-                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="60" id="elem1" rx="8" ry="6" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="90" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><rect fill="none" fill-rule="evenodd" height="60" id="elem1" rx="4" ry="3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="90" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
@@ -782,7 +796,7 @@ fn clipping_and_mapping() {
                 record(RecordType::META_OFFSETVIEWPORTORG, &[1, 2]),
             ],
             Ok(
-                r##"<svg viewBox="0 0 200 216" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 168 216" fill="none" id="elem6" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="48" cy="96" fill="none" fill-rule="evenodd" id="elem7" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 200 216" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 168 216" fill="none" id="elem6" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="48" cy="96" fill="none" fill-rule="evenodd" id="elem7" rx="20" ry="30" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         // YDenom, YNum, XDenom, XNum
@@ -790,14 +804,14 @@ fn clipping_and_mapping() {
             "Scaled viewport",
             vec![extents.clone(), record(META_SCALEVIEWPORTEXT, &[2, 1, 4, 1])],
             Ok(
-                r##"<svg viewBox="0 0 200 105" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 40 105" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="10" cy="45" fill="none" fill-rule="evenodd" id="elem6" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 200 105" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 40 105" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="10" cy="45" fill="none" fill-rule="evenodd" id="elem6" rx="5" ry="15" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
             "Scaled window",
             vec![extents.clone(), record(META_SCALEWINDOWEXT, &[2, 1, 4, 1])],
             Ok(
-                r##"<svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 640 420" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="160" cy="180" fill="none" fill-rule="evenodd" id="elem6" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 640 420" fill="none" id="elem5" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="160" cy="180" fill="none" fill-rule="evenodd" id="elem6" rx="80" ry="60" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
@@ -831,7 +845,7 @@ fn clipping_and_mapping() {
                 record(RecordType::META_SETVIEWPORTEXT, &[300, 400]),
             ],
             Ok(
-                r##"<svg viewBox="0 -140 200 240" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 160 -140" fill="none" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="40" cy="-60" fill="none" fill-rule="evenodd" id="elem5" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 -140 200 240" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 160 -140" fill="none" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="40" cy="-60" fill="none" fill-rule="evenodd" id="elem5" rx="20" ry="20" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
@@ -1512,6 +1526,30 @@ fn clips_are_combined() {
             case.desc,
         );
         assert!(svg.contains(&line), "{}: {svg}", case.desc);
+    }
+}
+
+/// The mapping applies to the ellipses of the corners as well.
+#[test]
+fn round_corners_are_scaled() {
+    for (window, viewport, expected) in [
+        ([100, 100], [300, 200], r#"rx="8" ry="9""#),
+        ([100, 100], [-300, 200], r#"rx="8" ry="9""#),
+        ([-100, 100], [100, 100], r#"rx="4" ry="3""#),
+    ] {
+        // Y, X
+        let data = super::wmf(0, &[
+            record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+            record(RecordType::META_SETWINDOWEXT, &window),
+            record(RecordType::META_SETVIEWPORTEXT, &viewport),
+            // Height, Width, Bottom, Right, Top, Left
+            record(RecordType::META_ROUNDRECT, &[6, -8, 80, 100, 20, 10]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(svg.contains(expected), "{window:?}, {viewport:?}: {svg}");
     }
 }
 
