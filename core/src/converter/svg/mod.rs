@@ -13,7 +13,8 @@ use crate::{
             node::{Data, Node},
             ternary_raster_operator::TernaryRasterOperator,
             util::{
-                DisplayPoint, Stroke, css_color_from_color_ref, url_string,
+                DisplayPoint, Stroke, css_color_from_color_ref,
+                round_to_hundredths, url_string,
             },
         },
     },
@@ -90,13 +91,15 @@ impl SVGPlayer {
     }
 
     /// Adds `content` to `text`, which begins at `x`. `dx` holds the distances
-    /// between the characters.
+    /// between the characters in logical units, which are `scale` SVG units
+    /// wide.
     fn add_text(
         mut text: Node,
         content: &str,
         dx: &[i16],
         charset: crate::parser::CharacterSet,
-        x: i16,
+        x: f32,
+        scale: f32,
     ) -> Node {
         use unicode_segmentation::UnicodeSegmentation;
 
@@ -122,14 +125,14 @@ impl SVGPlayer {
 
         // The offset of the grapheme's first byte in the original encoding.
         let mut start: usize = 0;
-        let mut cumulative_dx: i32 = 0;
+        let mut cumulative_dx: f32 = 0.0;
 
         for (i, s) in content.graphemes(true).enumerate() {
             let mut tspan = Node::new("tspan").add(Node::new_text(s));
 
             if i > 0 {
-                let abs_x = i32::from(x).saturating_add(cumulative_dx);
-                tspan = tspan.set("x", abs_x);
+                let abs_x = x + cumulative_dx * scale;
+                tspan = tspan.set("x", round_to_hundredths(abs_x));
             }
 
             text = text.add(tspan);
@@ -147,49 +150,35 @@ impl SVGPlayer {
                 encoding.encode(s).0.len()
             };
             let end = start.saturating_add(len);
-            let dx_value: i32 = dx
+            cumulative_dx += dx
                 .get(start..end)
                 .unwrap_or(&[])
                 .iter()
-                .map(|d| i32::from(*d))
-                .sum();
-            cumulative_dx = cumulative_dx.saturating_add(dx_value);
+                .map(|d| f32::from(*d))
+                .sum::<f32>();
             start = end;
         }
 
         text
     }
 
-    /// Moves the current position past `content`, which was drawn from
-    /// `reference`, if the text alignment asks for that. `dx` holds the
-    /// distances between the characters.
-    fn advance_drawing_position(
-        &mut self,
-        content: &str,
-        dx: &[i16],
-        reference: &PointS,
-    ) {
+    /// Moves the current position past a text of `width`, which was drawn from
+    /// `reference`, if the text alignment asks for that.
+    fn advance_drawing_position(&mut self, width: f32, reference: &PointS) {
         if !self.context_current.text_align_update_cp {
             return;
         }
 
-        let width = if Self::has_distances(dx) {
-            dx.iter().map(|d| f32::from(*d)).sum()
-        } else {
-            let font_size =
-                self.context_current.object_selected.font.svg_font_size();
-            Self::estimated_text_width(content, font_size)
+        let distance = match self.context_current.text_align_horizontal {
+            TextAlignmentMode::TA_CENTER => 0.0,
+            TextAlignmentMode::TA_RIGHT => -width,
+            _ => width,
         };
-        let x = f32::from(reference.x)
-            + match self.context_current.text_align_horizontal {
-                TextAlignmentMode::TA_CENTER => 0.0,
-                TextAlignmentMode::TA_RIGHT => -width,
-                _ => width,
-            };
+        let (x, y) = self.context_current.object_selected.font.svg_direction();
 
         self.context_current.set_drawing_position(PointS {
-            x: x.round() as i16,
-            y: reference.y,
+            x: (f32::from(reference.x) + x * distance).round() as i16,
+            y: (f32::from(reference.y) + y * distance).round() as i16,
         });
     }
 
@@ -262,11 +251,10 @@ impl SVGPlayer {
 
     /// Estimates the width of `text` from the size of the font, because the
     /// metrics of the font are not known.
-    fn estimated_text_width(text: &str, font_size: i16) -> f32 {
+    fn estimated_text_width(text: &str, font_size: f32) -> f32 {
         use unicode_width::UnicodeWidthStr;
 
-        let half_size = f32::from(font_size) / 2.0;
-        half_size * f32::from(i16::try_from(text.width()).unwrap_or(1))
+        font_size / 2.0 * f32::from(i16::try_from(text.width()).unwrap_or(1))
     }
 
     /// Makes sure that `rect`, given in SVG units, is visible.
@@ -285,6 +273,15 @@ impl SVGPlayer {
             .set_string("fill-rule", self.context_current.poly_fill_rule());
 
         Stroke::from(self.selected_pen()).set_props(shape)
+    }
+
+    /// Returns the size of the selected font in SVG units. The sign of the
+    /// height only tells whether it includes the internal leading.
+    fn font_size(&self) -> f32 {
+        let height = self.context_current.object_selected.font.height;
+        let (_, scale) = self.context_current.scale();
+
+        round_to_hundredths(f32::from(height).abs() * scale)
     }
 
     /// Look up a Region from the object table by index.
@@ -538,25 +535,34 @@ impl SVGPlayer {
     /// depending on the alignment, for the reference point of the text.
     fn text_baseline(&mut self, reference: &PointS) -> PointS {
         let font = &self.context_current.object_selected.font;
-        let point = self.context_current.shift_to_baseline(
-            reference,
-            font.svg_font_size(),
-            font.charset,
-        );
+        let offset = self
+            .context_current
+            .baseline_offset(self.font_size(), font.charset);
+        // Below the text is a quarter turn clockwise from its direction.
+        let (x, y) = font.svg_direction();
+        let point = PointS {
+            x: (f32::from(reference.x) - y * offset).round() as i16,
+            y: (f32::from(reference.y) + x * offset).round() as i16,
+        };
 
         self.context_current.extend_window(&point);
         point
     }
 
-    /// Returns a text element at `point`, given in SVG units, with the
-    /// selected font and the current text color.
-    fn text_element(&self, point: &PointS) -> Node {
+    /// Returns a text element that begins, ends or has its center at `x`,
+    /// depending on its anchor, with the selected font and the current text
+    /// color. It turns around `point`. Both are given in SVG units.
+    fn text_element(&self, x: f32, point: &PointS) -> Node {
         let text = Node::new("text")
-            .set("x", point.x)
+            .set("x", round_to_hundredths(x))
             .set("y", point.y)
             .set_string("fill", self.context_current.text_color_as_css_color());
 
-        self.context_current.object_selected.font.set_props(text, point)
+        self.context_current.object_selected.font.set_props(
+            text,
+            point,
+            self.font_size(),
+        )
     }
 
     /// Returns the reference point of a text in SVG units. The coordinates of
@@ -567,6 +573,28 @@ impl SVGPlayer {
         } else {
             self.context_current.point_s_to_absolute_point(&PointS { x, y })
         }
+    }
+
+    /// Returns where a text of `width` begins if it is aligned at `point`.
+    fn text_start(&self, width: f32, point: &PointS) -> f32 {
+        let x = f32::from(point.x);
+
+        match self.context_current.text_align_horizontal {
+            TextAlignmentMode::TA_CENTER => x - width / 2.0,
+            TextAlignmentMode::TA_RIGHT => x - width,
+            _ => x,
+        }
+    }
+
+    /// Returns the width of `content` in SVG units. `dx` holds the distances
+    /// between the characters in logical units.
+    fn text_width(&self, content: &str, dx: &[i16]) -> f32 {
+        if !Self::has_distances(dx) {
+            return Self::estimated_text_width(content, self.font_size());
+        }
+
+        let (scale, _) = self.context_current.scale();
+        dx.iter().map(|d| f32::from(*d)).sum::<f32>() * scale
     }
 
     fn vertical_alignment(mode: u16) -> VerticalTextAlignmentMode {
@@ -592,29 +620,20 @@ impl SVGPlayer {
         }
     }
 
-    /// Draws a rectangle that is filled with `fill` behind `text`, which shows
-    /// `content` at `point` with the current text alignment.
+    /// Draws a rectangle that is filled with `fill` behind `text`, which has
+    /// the given width and is aligned at `point`.
     fn with_text_background(
         &self,
         text: Node,
-        content: &str,
+        width: f32,
         point: &PointS,
         fill: String,
     ) -> Node {
-        let font_size =
-            self.context_current.object_selected.font.svg_font_size();
-        let width = Self::estimated_text_width(content, font_size);
-        let height = f32::from(font_size);
-        let x = f32::from(point.x)
-            - match self.context_current.text_align_horizontal {
-                TextAlignmentMode::TA_CENTER => width / 2.0,
-                TextAlignmentMode::TA_RIGHT => width,
-                _ => 0.0,
-            };
+        let height = self.font_size();
         let background = Node::new("rect")
-            .set("x", x)
-            .set("y", f32::from(point.y) - height)
-            .set("width", width)
+            .set("x", round_to_hundredths(self.text_start(width, point)))
+            .set("y", round_to_hundredths(f32::from(point.y) - height))
+            .set("width", round_to_hundredths(width))
             .set("height", height)
             .set_string("fill", fill)
             .set_string("stroke", "none");
@@ -1118,7 +1137,14 @@ impl crate::converter::Player for SVGPlayer {
         })?;
         let reference = self.text_reference(record.x, record.y);
         let point = self.text_baseline(&reference);
-        let text_anchor = self.context_current.text_anchor();
+        let width = self.text_width(&text_content, &record.dx);
+        // Every character with a position of its own would be aligned by
+        // itself, so the text has to begin at its left end.
+        let (text_anchor, x) = if Self::has_distances(&record.dx) {
+            ("start", self.text_start(width, &point))
+        } else {
+            (self.context_current.text_anchor(), f32::from(point.x))
+        };
         let shape_inside = record
             .rectangle
             .as_ref()
@@ -1128,11 +1154,12 @@ impl crate::converter::Player for SVGPlayer {
             .map(|rect| self.shape_inside_style(rect));
 
         let mut text = Self::add_text(
-            self.text_element(&point).set_string("text-anchor", text_anchor),
+            self.text_element(x, &point).set_string("text-anchor", text_anchor),
             &text_content,
             &record.dx,
             font_charset,
-            point.x,
+            x,
+            self.context_current.scale().0,
         );
 
         let mut styles = self.context_current.object_selected.font.styles();
@@ -1147,7 +1174,7 @@ impl crate::converter::Player for SVGPlayer {
             text = text.set_string("style", styles.join(""));
         }
 
-        self.advance_drawing_position(&text_content, &record.dx, &reference);
+        self.advance_drawing_position(width, &reference);
 
         if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
             let fill = if matches!(**self.selected_brush(), Brush::Null) {
@@ -1155,8 +1182,7 @@ impl crate::converter::Player for SVGPlayer {
             } else {
                 self.resolve_fill()
             };
-            let group =
-                self.with_text_background(text, &text_content, &point, fill);
+            let group = self.with_text_background(text, width, &point, fill);
             self.push_element(record_number, group)?;
         } else {
             self.push_element(record_number, text)?;
@@ -1819,16 +1845,14 @@ impl crate::converter::Player for SVGPlayer {
         }
 
         // The record holds the size of the ellipse, not its radii.
-        let (corner_width, corner_height) = self
-            .context_current
-            .extent_to_absolute_extent(record.width, record.height);
+        let (scale_x, scale_y) = self.context_current.scale();
         let rect = rect
             .set("x", x)
             .set("y", y)
             .set("height", height)
             .set("width", width)
-            .set("rx", corner_width / 2.0)
-            .set("ry", corner_height / 2.0);
+            .set("rx", f32::from(record.width).abs() * scale_x / 2.0)
+            .set("ry", f32::from(record.height).abs() * scale_y / 2.0);
 
         self.push_element(record_number, rect)?;
 
@@ -2452,9 +2476,10 @@ impl crate::converter::Player for SVGPlayer {
         })?;
         let reference = self.text_reference(record.x_start, record.y_start);
         let point = self.text_baseline(&reference);
+        let width = self.text_width(&text_content, &[]);
 
         let mut text = self
-            .text_element(&point)
+            .text_element(f32::from(point.x), &point)
             .set_string("text-anchor", self.context_current.text_anchor())
             .add(Node::new_text(&text_content));
         let mut styles = self.context_current.object_selected.font.styles();
@@ -2465,13 +2490,12 @@ impl crate::converter::Player for SVGPlayer {
             text = text.set_string("style", styles.join(""));
         }
 
-        self.advance_drawing_position(&text_content, &[], &reference);
+        self.advance_drawing_position(width, &reference);
 
         if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
             let fill =
                 css_color_from_color_ref(&self.context_current.text_bk_color);
-            let group =
-                self.with_text_background(text, &text_content, &point, fill);
+            let group = self.with_text_background(text, width, &point, fill);
             self.push_element(record_number, group)?;
         } else {
             self.push_element(record_number, text)?;

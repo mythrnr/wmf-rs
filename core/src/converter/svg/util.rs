@@ -4,6 +4,12 @@ pub fn css_color_from_color_ref(c: &crate::parser::ColorRef) -> String {
     format!("#{:02X}{:02X}{:02X}", c.red, c.green, c.blue)
 }
 
+/// Rounds to hundredths, to keep the SVG small.
+pub fn round_to_hundredths(value: f32) -> f32 {
+    // Adding zero turns -0 into 0.
+    (value * 100.0).round() / 100.0 + 0.0
+}
+
 /// Refers to the definition with the given id.
 pub fn url_string(id: &str) -> String {
     format!("url(#{id})")
@@ -34,7 +40,14 @@ impl core::fmt::Display for DisplayPoint<'_> {
 }
 
 impl crate::parser::Font {
-    pub(crate) fn set_props(&self, mut elem: Node, point: &PointS) -> Node {
+    /// Sets the attributes for the font. `font_size` is given in SVG units,
+    /// and the text turns around `point`.
+    pub(crate) fn set_props(
+        &self,
+        mut elem: Node,
+        point: &PointS,
+        font_size: f32,
+    ) -> Node {
         const TENTHS_PER_DEGREE: f32 = 10.0;
 
         // WMF orientation and escapement are in tenths of
@@ -61,7 +74,7 @@ impl crate::parser::Font {
         }
 
         elem.set_string("font-family", self.svg_font_family())
-            .set("font-size", self.svg_font_size())
+            .set("font-size", font_size)
             .set_string("font-weight", Self::svg_font_weight(self.weight))
     }
 
@@ -87,6 +100,17 @@ impl crate::parser::Font {
         styles
     }
 
+    /// Returns the direction in which the text runs. The y-axis points down.
+    pub(crate) fn svg_direction(&self) -> (f32, f32) {
+        const TENTHS_PER_DEGREE: f32 = 10.0;
+
+        let (sin, cos) = (f32::from(self.escapement) / TENTHS_PER_DEGREE)
+            .to_radians()
+            .sin_cos();
+
+        (cos, -sin)
+    }
+
     /// Returns the names of the font and its fallbacks as a CSS list.
     fn svg_font_family(&self) -> String {
         let mut font_family = String::new();
@@ -104,12 +128,6 @@ impl crate::parser::Font {
         }
 
         font_family
-    }
-
-    /// Returns the size of the font without the sign, which only tells whether
-    /// the height includes the internal leading.
-    pub(crate) fn svg_font_size(&self) -> i16 {
-        self.height.abs()
     }
 
     /// Convert a WMF `Font.weight` (0..=1000, where 0 is FW_DONTCARE) into a
@@ -273,7 +291,7 @@ mod tests {
                 ..(*font).clone()
             };
             let markup = font
-                .set_props(Node::new("text"), &PointS { x: 0, y: 0 })
+                .set_props(Node::new("text"), &PointS { x: 0, y: 0 }, 1.0)
                 .to_string();
 
             assert!(

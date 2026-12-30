@@ -1289,7 +1289,7 @@ fn texts() {
             &[],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" rotate="-44.5" text-anchor="start" transform="rotate(-45.5, 60 66)" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 71 61" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" rotate="-44.5" text-anchor="start" transform="rotate(-45.5, 71 61)" x="71" y="61">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1550,6 +1550,142 @@ fn round_corners_are_scaled() {
         let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
 
         assert!(svg.contains(expected), "{window:?}, {viewport:?}: {svg}");
+    }
+}
+
+/// The window is stretched to three times its width and twice its height.
+#[test]
+fn texts_are_scaled() {
+    const OPAQUE: i16 = 2;
+    const TA_UPDATECP: i16 = 0x0001;
+    const TA_RIGHT: i16 = 0x0002;
+
+    for (desc, records, expected) in [
+        ("Size", vec![text_out(b"a")], vec![
+            r#"font-size="40""#,
+            r#"x="180" y="132""#,
+        ]),
+        ("Distances", vec![ext_text_out(b"abc", 0, &[5, 6, 7])], vec![
+            r#"font-size="40""#,
+            r#"<tspan x="195">b"#,
+            r#"<tspan x="213">c"#,
+        ]),
+        (
+            "Spacing",
+            vec![
+                record(RecordType::META_SETTEXTCHAREXTRA, &[3]),
+                record(RecordType::META_SETTEXTJUSTIFICATION, &[4, 6]),
+                text_out(b"a"),
+            ],
+            vec!["letter-spacing: 9px;word-spacing: 4.5px;"],
+        ),
+        (
+            "Background",
+            vec![
+                record(RecordType::META_SETBKMODE, &[OPAQUE]),
+                record(RecordType::META_SETTEXTALIGN, &[TA_RIGHT]),
+                ext_text_out(b"abc", 0, &[5, 6, 7]),
+            ],
+            vec![
+                r#"height="40" stroke="none" width="54" x="126" y="92""#,
+                r#"text-anchor="start" x="126" y="132""#,
+            ],
+        ),
+        (
+            "Current position",
+            vec![
+                record(RecordType::META_SETTEXTALIGN, &[TA_UPDATECP]),
+                ext_text_out(b"abc", 0, &[5, 6, 7]),
+                record(RecordType::META_LINETO, &[10, 10]),
+            ],
+            vec![r#"d="M 54 0 L 30 20""#],
+        ),
+    ] {
+        let mut all = vec![
+            record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+            record(RecordType::META_SETWINDOWEXT, &[100, 100]),
+            record(RecordType::META_SETVIEWPORTEXT, &[200, 300]),
+            create_font(&FONT),
+            select(0),
+        ];
+        all.extend(records);
+
+        let svg =
+            wmf_core::converter::convert_to_svg(super::wmf(1, &all).as_slice())
+                .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        for part in expected {
+            assert!(svg.contains(part), "{desc}: {part}: {svg}");
+        }
+    }
+}
+
+/// A window that is scaled by zero has no size to scale the text with.
+#[test]
+fn texts_in_an_empty_window_have_a_size() {
+    let data = super::wmf(1, &[
+        create_font(&FONT),
+        select(0),
+        // YDenom, YNum, XDenom, XNum
+        record(RecordType::META_SCALEWINDOWEXT, &[1, 0, 1, 0]),
+        text_out(b"a"),
+        record(RecordType::META_ROUNDRECT, &[6, 8, 80, 100, 20, 10]),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    assert!(svg.contains(r#"font-size="20""#), "{svg}");
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+}
+
+/// The characters have positions of their own, which SVG aligns one by one.
+#[test]
+fn texts_with_distances_are_aligned_as_a_whole() {
+    for (mode, x, second) in
+        [(0x0000, "60", "70"), (0x0002, "15", "25"), (0x0006, "37.5", "47.5")]
+    {
+        let data = super::wmf(1, &[
+            create_font(&FONT),
+            select(0),
+            record(RecordType::META_SETTEXTALIGN, &[mode]),
+            ext_text_out(b"abc", 0, &[10, 15, 20]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let text = format!(
+            r#"text-anchor="start" x="{x}" y="66"><tspan>a</tspan><tspan x="{second}">b"#
+        );
+
+        assert!(svg.contains(&text), "{mode}: {text}: {svg}");
+    }
+}
+
+/// The text runs upwards from (100, 80), so its top is on the left and the
+/// next text begins above it.
+#[test]
+fn rotated_texts_follow_their_direction() {
+    let font = FontParams { escapement: 900, ..FONT };
+    let data = super::wmf(1, &[
+        create_font(&font),
+        select(0),
+        // Y, X
+        record(RecordType::META_MOVETO, &[80, 100]),
+        record(RecordType::META_SETTEXTALIGN, &[0x0001]), // TA_UPDATECP
+        text_out(b"abc"),
+        text_out(b"d"),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    for part in [
+        r#"transform="rotate(-90, 116 80)" x="116" y="80">abc"#,
+        r#"transform="rotate(-90, 116 50)" x="116" y="50">d"#,
+    ] {
+        assert!(svg.contains(part), "{part}: {svg}");
     }
 }
 

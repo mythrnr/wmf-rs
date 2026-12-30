@@ -1,7 +1,7 @@
 // cspell:ignore hypot
 
 use crate::{
-    converter::svg::node::Data,
+    converter::svg::{node::Data, util::round_to_hundredths},
     parser::{PointS, Rect},
 };
 
@@ -49,15 +49,9 @@ impl Ellipse {
     /// Returns the point of the ellipse in `direction`.
     fn point_at(&self, direction: (f32, f32)) -> (f32, f32) {
         (
-            Self::rounded(self.center_x + self.rx * direction.0),
-            Self::rounded(self.center_y + self.ry * direction.1),
+            round_to_hundredths(self.center_x + self.rx * direction.0),
+            round_to_hundredths(self.center_y + self.ry * direction.1),
         )
-    }
-
-    /// Rounds to hundredths, to keep the SVG small.
-    fn rounded(value: f32) -> f32 {
-        // Adding zero turns -0 into 0.
-        (value * 100.0).round() / 100.0 + 0.0
     }
 }
 
