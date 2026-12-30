@@ -47,3 +47,4 @@ pub enum GamutMappingIntent {
 }
 
 crate::parser::constants::impl_parser!(GamutMappingIntent, u32);
+crate::parser::constants::impl_parser_with_default!(GamutMappingIntent, u32);

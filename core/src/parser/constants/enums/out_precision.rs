@@ -48,3 +48,4 @@ pub enum OutPrecision {
 }
 
 crate::parser::constants::impl_parser!(OutPrecision, u8);
+crate::parser::constants::impl_parser_with_default!(OutPrecision, u8);

@@ -40,3 +40,4 @@ pub enum FontQuality {
 }
 
 crate::parser::constants::impl_parser!(FontQuality, u8);
+crate::parser::constants::impl_parser_with_default!(FontQuality, u8);

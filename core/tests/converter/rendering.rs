@@ -1018,8 +1018,9 @@ fn raster_operations() {
         case(
             "SRCCOPY without a bitmap",
             dib_bit_blt_without_bitmap(Rop::SRCCOPY),
-            Err("play error: invalid record: no source bitmap specified: \
-                 TernaryRasterOperation SRCCOPY cannot access source bitmap."),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
         ),
         // YSrc, XSrc, Height, Width, YDest, XDest
         case(

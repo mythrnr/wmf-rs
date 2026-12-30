@@ -124,26 +124,36 @@ impl Font {
         let italic = Self::read_bool(buf, &mut consumed_bytes)?;
         let underline = Self::read_bool(buf, &mut consumed_bytes)?;
         let strike_out = Self::read_bool(buf, &mut consumed_bytes)?;
-        let charset = read_with(
-            buf,
-            &mut consumed_bytes,
-            crate::parser::CharacterSet::parse,
-        )?;
-        let out_precision = read_with(
-            buf,
-            &mut consumed_bytes,
-            crate::parser::OutPrecision::parse,
-        )?;
+        let charset = read_with(buf, &mut consumed_bytes, |b| {
+            crate::parser::CharacterSet::parse_or(
+                b,
+                crate::parser::CharacterSet::DEFAULT_CHARSET,
+            )
+        })?;
+        let out_precision = read_with(buf, &mut consumed_bytes, |b| {
+            crate::parser::OutPrecision::parse_or(
+                b,
+                crate::parser::OutPrecision::OUT_DEFAULT_PRECIS,
+            )
+        })?;
         let clip_precision = read_with(
             buf,
             &mut consumed_bytes,
-            crate::parser::ClipPrecision::parse,
+            // The flags can be combined, but only a single one has a value
+            // here.
+            |b| {
+                crate::parser::ClipPrecision::parse_or(
+                    b,
+                    crate::parser::ClipPrecision::CLIP_DEFAULT_PRECIS,
+                )
+            },
         )?;
-        let quality = read_with(
-            buf,
-            &mut consumed_bytes,
-            crate::parser::FontQuality::parse,
-        )?;
+        let quality = read_with(buf, &mut consumed_bytes, |b| {
+            crate::parser::FontQuality::parse_or(
+                b,
+                crate::parser::FontQuality::DEFAULT_QUALITY,
+            )
+        })?;
         let pitch_and_family = read_with(
             buf,
             &mut consumed_bytes,
@@ -283,6 +293,45 @@ mod tests {
         data
     }
 
+    /// Nothing is drawn with most of these values, and an unknown one must not
+    /// make the file unreadable.
+    #[test]
+    fn unknown_values_fall_back_to_the_default() {
+        use crate::parser::{
+            CharacterSet, ClipPrecision, FamilyFont, FontQuality, OutPrecision,
+        };
+
+        let mut data = build_font(b"Arial");
+        // CLIP_STROKE_PRECIS and CLIP_LH_ANGLES are combined.
+        data[13..18].copy_from_slice(&[0xFE, 0x0B, 0x12, 0x06, 0xF2]);
+        let (font, consumed) = Font::parse(&mut &data[..]).unwrap();
+
+        assert_eq!(font.charset, CharacterSet::DEFAULT_CHARSET);
+        assert_eq!(font.out_precision, OutPrecision::OUT_DEFAULT_PRECIS);
+        assert_eq!(font.clip_precision, ClipPrecision::CLIP_DEFAULT_PRECIS);
+        assert_eq!(font.quality, FontQuality::DEFAULT_QUALITY);
+        assert_eq!(font.pitch_and_family.family, FamilyFont::FF_DONTCARE);
+        assert_eq!(font.facename, "Arial");
+        assert_eq!(consumed, data.len());
+    }
+
+    #[test]
+    fn known_values_are_kept() {
+        use crate::parser::{
+            CharacterSet, ClipPrecision, FamilyFont, FontQuality, OutPrecision,
+        };
+
+        let mut data = build_font(b"Arial");
+        data[13..18].copy_from_slice(&[0xA1, 0x04, 0x10, 0x05, 0x22]);
+        let (font, _) = Font::parse(&mut &data[..]).unwrap();
+
+        assert_eq!(font.charset, CharacterSet::GREEK_CHARSET);
+        assert_eq!(font.out_precision, OutPrecision::OUT_TT_PRECIS);
+        assert_eq!(font.clip_precision, ClipPrecision::CLIP_LH_ANGLES);
+        assert_eq!(font.quality, FontQuality::CLEARTYPE_QUALITY);
+        assert_eq!(font.pitch_and_family.family, FamilyFont::FF_SWISS);
+    }
+
     #[test]
     fn parse_basic_font() {
         let data = build_font(b"Arial");
@@ -325,6 +374,12 @@ mod tests {
                 CharacterSet::SHIFTJIS_CHARSET,
                 b"\x82\xA0",
                 Some(("‚\u{A0}", &["あ"])),
+            ),
+            (CharacterSet::OEM_CHARSET, b"\x82", Some(("‚", &["é"]))),
+            (
+                CharacterSet::JOHAB_CHARSET,
+                b"\x88\x61",
+                Some(("ˆa", &["\u{FFFD}"])),
             ),
             // The first half of a character of two bytes
             (CharacterSet::SHIFTJIS_CHARSET, b"\x82", None),

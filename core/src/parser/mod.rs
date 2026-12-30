@@ -337,6 +337,20 @@ fn bytes_into_utf8(
             .collect::<crate::imports::String>());
     }
 
+    match charset {
+        crate::parser::CharacterSet::JOHAB_CHARSET => {
+            return Ok(johab_into_utf8(bytes));
+        }
+        crate::parser::CharacterSet::OEM_CHARSET => {
+            return Ok(bytes
+                .iter()
+                .filter(|&&v| v != 0)
+                .map(|&v| map_oem_charset(v))
+                .collect::<crate::imports::String>());
+        }
+        _ => {}
+    }
+
     let encoding: &'static encoding_rs::Encoding = charset.into();
     let (cow, _, had_errors) = encoding.decode(bytes);
 
@@ -355,6 +369,51 @@ fn bytes_into_utf8(
         Ok(owned)
     } else {
         Ok(cow.into_owned())
+    }
+}
+
+/// Decodes text in the Johab encoding (code page 1361), which no library here
+/// supports. Its Korean characters are replaced, so that the rest of the text
+/// and of the file can still be read.
+fn johab_into_utf8(bytes: &[u8]) -> crate::imports::String {
+    let mut decoded = crate::imports::String::with_capacity(bytes.len());
+    let mut rest = bytes.iter();
+
+    while let Some(&byte) = rest.next() {
+        if byte.is_ascii() {
+            if byte != 0 {
+                decoded.push(char::from(byte));
+            }
+        } else {
+            rest.next();
+            decoded.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+
+    decoded
+}
+
+/// Map a single byte of the OEM charset to a UTF-8 character. Which code page
+/// that is depends on the system that wrote the file. This is the one of the
+/// United States, code page 437.
+const fn map_oem_charset(byte: u8) -> char {
+    // via: https://en.wikipedia.org/wiki/Code_page_437
+    #[rustfmt::skip]
+    const UPPER_HALF: [char; 128] = [
+        'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+        'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ',
+        'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»',
+        '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+        '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+        '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+        'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩',
+        '≡', '±', '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{A0}',
+    ];
+
+    if byte.is_ascii() {
+        byte as char
+    } else {
+        UPPER_HALF[(byte - 0x80) as usize]
     }
 }
 
@@ -438,6 +497,51 @@ const fn map_symbol_charset(byte: u8) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::ParseError;
+
+    /// The lengths assign the distances between characters to the characters.
+    #[test]
+    fn texts_are_decoded_and_know_their_length() {
+        use crate::parser::CharacterSet;
+
+        for (charset, bytes, expected) in [
+            (CharacterSet::ANSI_CHARSET, &b"a\xE9"[..], "aé"),
+            (
+                CharacterSet::OEM_CHARSET,
+                b"a \x82\xC9\xE6\xFE\xFF",
+                "a é╔µ■\u{A0}",
+            ),
+            (CharacterSet::JOHAB_CHARSET, b"a\x88\x61b", "a\u{FFFD}b"),
+            // A character that lacks its second byte
+            (CharacterSet::JOHAB_CHARSET, b"a\x88", "a\u{FFFD}"),
+            (CharacterSet::SHIFTJIS_CHARSET, b"a\x82\xA0", "aあ"),
+            (CharacterSet::SYMBOL_CHARSET, b"ab", "αβ"),
+        ] {
+            let text = super::bytes_into_utf8(bytes, charset).unwrap();
+            let is_complete = bytes != b"a\x88";
+
+            assert_eq!(text, expected, "{charset:?}");
+            assert_eq!(
+                charset.encoded_len(&text),
+                bytes.len() + usize::from(!is_complete),
+                "{charset:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn null_characters_are_removed() {
+        use crate::parser::CharacterSet;
+
+        for charset in [
+            CharacterSet::ANSI_CHARSET,
+            CharacterSet::OEM_CHARSET,
+            CharacterSet::JOHAB_CHARSET,
+        ] {
+            let text = super::bytes_into_utf8(b"a\0b\0", charset).unwrap();
+
+            assert_eq!(text, "ab", "{charset:?}");
+        }
+    }
 
     #[test]
     fn expect_eq_passes_on_match() {

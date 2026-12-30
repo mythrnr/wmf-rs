@@ -181,11 +181,12 @@ impl BitmapInfoHeaderV5 {
         let header = read_with(buf, &mut consumed_bytes, |b| {
             crate::parser::BitmapInfoHeaderV4::parse(b, header_size)
         })?;
-        let intent = read_with(
-            buf,
-            &mut consumed_bytes,
-            crate::parser::GamutMappingIntent::parse,
-        )?;
+        let intent = read_with(buf, &mut consumed_bytes, |b| {
+            crate::parser::GamutMappingIntent::parse_or(
+                b,
+                crate::parser::GamutMappingIntent::LCS_GM_IMAGES,
+            )
+        })?;
         let profile_data = read_field(buf, &mut consumed_bytes)?;
         let profile_size = read_field(buf, &mut consumed_bytes)?;
         let reserved = read_field(buf, &mut consumed_bytes)?;
@@ -242,5 +243,35 @@ impl BitmapInfoHeaderV5 {
             },
             consumed_bytes,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::GamutMappingIntent;
+
+    /// Programs that do not use color management write 0.
+    #[test]
+    fn unknown_intents_fall_back_to_a_default() {
+        for (intent, expected) in [
+            (0_u32, GamutMappingIntent::LCS_GM_IMAGES),
+            (8, GamutMappingIntent::LCS_GM_ABS_COLORIMETRIC),
+            (0xFFFF_FFFF, GamutMappingIntent::LCS_GM_IMAGES),
+        ] {
+            // Without HeaderSize, which has been read before
+            let mut data = [0_u8; 120];
+            data[..4].copy_from_slice(&2_i32.to_le_bytes()); // Width
+            data[4..8].copy_from_slice(&1_i32.to_le_bytes()); // Height
+            data[8..10].copy_from_slice(&1_u16.to_le_bytes()); // Planes
+            data[10..12].copy_from_slice(&24_u16.to_le_bytes()); // BitCount
+            data[104..108].copy_from_slice(&intent.to_le_bytes());
+
+            let (header, consumed) =
+                BitmapInfoHeaderV5::parse(&mut &data[..], 124).unwrap();
+
+            assert_eq!(header.intent, expected, "{intent:#X}");
+            assert_eq!(consumed, data.len(), "{intent:#X}");
+        }
     }
 }

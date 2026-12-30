@@ -140,11 +140,12 @@ impl LogColorSpacePrefix {
             &mut consumed_bytes,
             crate::parser::LogicalColorSpace::parse,
         )?;
-        let intent = read_with(
-            buf,
-            &mut consumed_bytes,
-            crate::parser::GamutMappingIntent::parse,
-        )?;
+        let intent = read_with(buf, &mut consumed_bytes, |b| {
+            crate::parser::GamutMappingIntent::parse_or(
+                b,
+                crate::parser::GamutMappingIntent::LCS_GM_IMAGES,
+            )
+        })?;
         let endpoints = read_with(
             buf,
             &mut consumed_bytes,
