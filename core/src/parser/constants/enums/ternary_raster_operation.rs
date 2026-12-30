@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The TernaryRasterOperation Enumeration specifies ternary raster operation
 /// codes, which define how to combine the bits in a source bitmap with the bits
 /// in a destination bitmap.
@@ -535,19 +533,10 @@ pub enum TernaryRasterOperation {
 crate::parser::constants::impl_parser!(TernaryRasterOperation, u32);
 
 impl TernaryRasterOperation {
-    // const OPERAND_DESTINATION_BITMAP: &'static str = "D";
     const OPERAND_SELECTED_BRUSH: &'static str = "P";
     const OPERAND_SOURCE_BITMAP: &'static str = "S";
 
-    pub fn use_selected_brush(&self) -> bool {
-        self.as_reverse_polish_notation().contains(Self::OPERAND_SELECTED_BRUSH)
-    }
-
-    pub fn use_source(&self) -> bool {
-        self.as_reverse_polish_notation().contains(Self::OPERAND_SOURCE_BITMAP)
-    }
-
-    fn as_reverse_polish_notation(self) -> String {
+    fn as_reverse_polish_notation(self) -> &'static str {
         match self {
             // cSpell:disable
             Self::BLACKNESS => "0",
@@ -808,6 +797,33 @@ impl TernaryRasterOperation {
             Self::WHITENESS => "1",
             // cSpell:enable
         }
-        .to_owned()
+    }
+
+    pub fn use_selected_brush(&self) -> bool {
+        self.as_reverse_polish_notation().contains(Self::OPERAND_SELECTED_BRUSH)
+    }
+
+    pub fn use_source(&self) -> bool {
+        self.as_reverse_polish_notation().contains(Self::OPERAND_SOURCE_BITMAP)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operands_are_known() {
+        // (operation, uses the brush, uses the source)
+        for (operation, brush, source) in [
+            (TernaryRasterOperation::BLACKNESS, false, false),
+            (TernaryRasterOperation::DSTINVERT, false, false),
+            (TernaryRasterOperation::PATCOPY, true, false),
+            (TernaryRasterOperation::SRCCOPY, false, true),
+            (TernaryRasterOperation::PATPAINT, true, true),
+        ] {
+            assert_eq!(operation.use_selected_brush(), brush, "{operation:?}");
+            assert_eq!(operation.use_source(), source, "{operation:?}");
+        }
     }
 }

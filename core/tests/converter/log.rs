@@ -1,6 +1,6 @@
 use wmf_core::parser::{RecordType, TernaryRasterOperation};
 
-use super::{NullPlayer, RED, create_brush, delete, record_from_bytes, wmf};
+use super::{record_from_bytes, wmf};
 
 fn record(record_type: RecordType, params: &[i16]) -> Vec<u8> {
     super::record(record_type as u16, params)
@@ -24,14 +24,14 @@ fn bit_blt(operation: TernaryRasterOperation) -> Vec<u8> {
 }
 
 /// Defines a font with an undefined pitch, and deletes it again.
-fn create_font_with_undefined_pitch() -> Vec<u8> {
+fn create_and_delete_font_with_undefined_pitch() -> Vec<u8> {
     let mut params = vec![0; 17];
     params.push(0x03); // PitchAndFamily
     params.extend(b"Arial\0");
 
     let mut records =
         record_from_bytes(RecordType::META_CREATEFONTINDIRECT as u16, &params);
-    records.extend(delete(0));
+    records.extend(super::delete(0));
     records
 }
 
@@ -44,7 +44,7 @@ fn records_do_not_flood_the_log() {
         expected_events: usize,
     }
 
-    let unsupported = |desc, record_type, params: &[i16]| TestCase {
+    let skipped = |desc, record_type, params: &[i16]| TestCase {
         desc,
         records: record(record_type, params),
         number_of_objects: 0,
@@ -52,52 +52,37 @@ fn records_do_not_flood_the_log() {
     };
 
     let cases = [
-        unsupported("META_ANIMATEPALETTE", RecordType::META_ANIMATEPALETTE, &[
+        skipped("META_ANIMATEPALETTE", RecordType::META_ANIMATEPALETTE, &[
             0, 0,
         ]),
-        unsupported(
-            "META_CHORD without a radius",
-            RecordType::META_CHORD,
-            &[0; 8],
-        ),
-        unsupported(
+        skipped("META_CHORD without a radius", RecordType::META_CHORD, &[0; 8]),
+        skipped(
             "META_ELLIPSE without a radius",
             RecordType::META_ELLIPSE,
             &[0; 4],
         ),
-        unsupported(
-            "META_EXTFLOODFILL",
-            RecordType::META_EXTFLOODFILL,
-            &[0; 5],
-        ),
-        unsupported("META_FLOODFILL", RecordType::META_FLOODFILL, &[0; 4]),
-        unsupported("META_INVERTREGION", RecordType::META_INVERTREGION, &[0]),
-        unsupported(
+        skipped("META_EXTFLOODFILL", RecordType::META_EXTFLOODFILL, &[0; 5]),
+        skipped("META_FLOODFILL", RecordType::META_FLOODFILL, &[0; 4]),
+        skipped("META_INVERTREGION", RecordType::META_INVERTREGION, &[0]),
+        skipped(
             "META_PATBLT without a size",
             RecordType::META_PATBLT,
             // PATCOPY, Height, Width, YLeft, XLeft
             &[0x0021, 0x00F0, 0, 0, 0, 0],
         ),
-        unsupported(
-            "META_POLYGON without points",
-            RecordType::META_POLYGON,
-            &[0],
-        ),
-        unsupported("META_REALIZEPALETTE", RecordType::META_REALIZEPALETTE, &[
-        ]),
-        unsupported("META_RESIZEPALETTE", RecordType::META_RESIZEPALETTE, &[0]),
-        unsupported(
+        skipped("META_POLYGON without points", RecordType::META_POLYGON, &[0]),
+        skipped("META_REALIZEPALETTE", RecordType::META_REALIZEPALETTE, &[]),
+        skipped("META_RESIZEPALETTE", RecordType::META_RESIZEPALETTE, &[0]),
+        skipped(
             "META_ROUNDRECT without a size",
             RecordType::META_ROUNDRECT,
             &[0; 6],
         ),
-        unsupported("META_SETMAPPERFLAGS", RecordType::META_SETMAPPERFLAGS, &[
+        skipped("META_SETMAPPERFLAGS", RecordType::META_SETMAPPERFLAGS, &[
             0, 0,
         ]),
-        unsupported("META_SETPALENTRIES", RecordType::META_SETPALENTRIES, &[
-            0, 0,
-        ]),
-        unsupported("META_SETRELABS", RecordType::META_SETRELABS, &[]),
+        skipped("META_SETPALENTRIES", RecordType::META_SETPALENTRIES, &[0, 0]),
+        skipped("META_SETRELABS", RecordType::META_SETRELABS, &[]),
         TestCase {
             desc: "Raster operation that is approximated: SRCERASE",
             records: bit_blt(TernaryRasterOperation::SRCERASE),
@@ -118,13 +103,13 @@ fn records_do_not_flood_the_log() {
         },
         TestCase {
             desc: "Object that does not fit into the table",
-            records: create_brush(RED),
+            records: super::create_brush(super::RED),
             number_of_objects: 0,
             expected_events: 1,
         },
         TestCase {
             desc: "Deleted object is out of bounds",
-            records: delete(1),
+            records: super::delete(1),
             number_of_objects: 1,
             expected_events: 1,
         },
@@ -142,7 +127,7 @@ fn records_do_not_flood_the_log() {
         },
         TestCase {
             desc: "Undefined pitch of a font",
-            records: create_font_with_undefined_pitch(),
+            records: create_and_delete_font_with_undefined_pitch(),
             number_of_objects: 1,
             expected_events: 0,
         },
@@ -183,7 +168,7 @@ fn records_do_not_flood_the_log() {
 fn default_handlers_do_not_flood_the_log() {
     let data = wmf(0, &vec![record(RecordType::META_REALIZEPALETTE, &[]); 10]);
     let (result, events) = crate::log_events::count(|| {
-        wmf_core::converter::convert(data.as_slice(), NullPlayer)
+        wmf_core::converter::convert(data.as_slice(), super::NullPlayer)
     });
 
     result.expect("conversion failed");

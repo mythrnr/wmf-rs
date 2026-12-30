@@ -1,7 +1,7 @@
 /// The META_SELECTOBJECT Record specifies a graphics object for the playback
 /// device context.
 ///
-/// The new object replaces the previous object of the same type, unless if the
+/// The new object replaces the previous object of the same type, unless the
 /// previous object is a palette object. If the previous object is a Palette
 /// Object, then the META_SELECTPALETTE Record MUST be used instead of the
 /// META_SELECTOBJECT Record, because the META_SELECTOBJECT Record does not

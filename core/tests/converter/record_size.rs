@@ -1,7 +1,3 @@
-use super::{
-    META_CREATEREGION, META_DIBCREATEPATTERNBRUSH, NullPlayer, wmf_header,
-};
-
 /// Provides `start` and then `filler` again and again, like a sender that
 /// never stops, and counts what is read.
 struct EndlessReader<'a> {
@@ -43,7 +39,7 @@ fn nothing_is_read_beyond_the_record() {
     let cases = [
         TestCase {
             desc: "Region with more scans",
-            function: META_CREATEREGION,
+            function: super::META_CREATEREGION,
             params: {
                 let mut params = vec![0; 2]; // nextInChain
                 params.extend(6_i16.to_le_bytes()); // ObjectType
@@ -57,7 +53,7 @@ fn nothing_is_read_beyond_the_record() {
         },
         TestCase {
             desc: "Bitmap with more pixels",
-            function: META_DIBCREATEPATTERNBRUSH,
+            function: super::META_DIBCREATEPATTERNBRUSH,
             params: {
                 let mut params = Vec::new();
                 params.extend(3_u16.to_le_bytes()); // BS_PATTERN
@@ -76,7 +72,7 @@ fn nothing_is_read_beyond_the_record() {
     for (i, case) in cases.iter().enumerate() {
         // Leaves room for a few of the claimed bytes.
         let bytes = 6 + case.params.len() + 20;
-        let mut start = wmf_header();
+        let mut start = super::wmf_header();
         let expected = start.len() + bytes;
         start.extend(u32::try_from(bytes / 2).unwrap().to_le_bytes());
         start.extend(case.function.to_le_bytes());
@@ -88,7 +84,7 @@ fn nothing_is_read_beyond_the_record() {
             filler: case.filler,
             start,
         };
-        let result = wmf_core::converter::convert(reader, NullPlayer);
+        let result = wmf_core::converter::convert(reader, super::NullPlayer);
 
         assert!(result.is_err(), "case {i}: {}", case.desc);
         assert!(

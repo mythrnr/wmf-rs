@@ -94,11 +94,11 @@ impl META_ARC {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{imports::*, parser::records::test_helpers::*};
+    use crate::parser::records::test_helpers::*;
 
     #[test]
     fn parse_ok() {
-        let mut payload = Vec::new();
+        let mut payload = crate::imports::Vec::new();
         for v in [80_i16, 120, 80, 40, 120, 120, 40, 40] {
             payload.extend_from_slice(&v.to_le_bytes());
         }

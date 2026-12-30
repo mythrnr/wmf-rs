@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_POLYGON Record paints a polygon consisting of two or more vertices
 /// connected by straight lines. The polygon is outlined by using the pen and
 /// filled by using the brush and polygon fill mode that are defined in the
@@ -20,7 +18,7 @@ pub struct META_POLYGON {
     pub number_of_points: i16,
     /// aPoints (variable): A NumberOfPoints array of 32-bit PointS Objects, in
     /// logical units.
-    pub a_points: Vec<crate::parser::PointS>,
+    pub a_points: crate::imports::Vec<crate::parser::PointS>,
 }
 
 impl META_POLYGON {
@@ -38,32 +36,16 @@ impl META_POLYGON {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_POLYGON,
         )?;
 
-        let number_of_points = read_field(buf, &mut record_size)?;
-
         // The spec requires number_of_points >= 2, but real-world
         // WMF files may contain degenerate polygons (0 or 1 points).
         // Treat these as a no-op; only reject negative values.
-        crate::parser::ParseError::expect_non_negative(
-            "number_of_points",
-            number_of_points,
-        )?;
-
-        let mut a_points = Vec::with_capacity(number_of_points as usize);
-
-        for _ in 0..number_of_points {
-            a_points.push(read_with(
-                buf,
-                &mut record_size,
-                crate::parser::PointS::parse,
-            )?);
-        }
+        let (number_of_points, a_points) =
+            super::read_points(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
@@ -77,84 +59,50 @@ mod tests {
     use crate::parser::records::test_helpers::*;
 
     #[test]
-    fn parse_rejects_negative_number_of_points() {
-        let payload = (-1_i16).to_le_bytes();
-        let data = build_record(
-            4,
-            crate::parser::RecordType::META_POLYGON as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        assert!(META_POLYGON::parse(&mut reader, rs, rf).is_err());
-    }
+    fn parse_reads_all_points() {
+        for points in
+            [&[][..], &[(10_i16, 20_i16)], &[(0, 0), (100, 0), (50, 100)]]
+        {
+            let number_of_points = i16::try_from(points.len()).unwrap();
+            let mut payload = number_of_points.to_le_bytes().to_vec();
+            for (x, y) in points {
+                payload.extend_from_slice(&x.to_le_bytes());
+                payload.extend_from_slice(&y.to_le_bytes());
+            }
+            let data = build_record(
+                4 + 2 * points.len() as u32,
+                crate::parser::RecordType::META_POLYGON as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record = META_POLYGON::parse(&mut reader, rs, rf).unwrap();
+            let actual: crate::imports::Vec<_> =
+                record.a_points.iter().map(|p| (p.x, p.y)).collect();
 
-    #[test]
-    fn parse_accepts_zero_points() {
-        let payload = 0_i16.to_le_bytes();
-        let data = build_record(
-            4,
-            crate::parser::RecordType::META_POLYGON as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_POLYGON::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.number_of_points, 0);
-        assert!(record.a_points.is_empty());
-    }
-
-    #[test]
-    fn parse_single_point() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&1_i16.to_le_bytes());
-        // Single PointS (x = 10, y = 20)
-        payload.extend_from_slice(&10_i16.to_le_bytes());
-        payload.extend_from_slice(&20_i16.to_le_bytes());
-        let data = build_record(
-            6,
-            crate::parser::RecordType::META_POLYGON as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_POLYGON::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.number_of_points, 1);
-        assert_eq!(record.a_points.len(), 1);
-        assert_eq!(record.a_points[0].x, 10);
-        assert_eq!(record.a_points[0].y, 20);
-    }
-
-    #[test]
-    fn parse_triangle() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&3_i16.to_le_bytes());
-        for (x, y) in [(0_i16, 0_i16), (100, 0), (50, 100)] {
-            payload.extend_from_slice(&x.to_le_bytes());
-            payload.extend_from_slice(&y.to_le_bytes());
+            assert_eq!(record.number_of_points, number_of_points);
+            assert_eq!(actual, points);
         }
-        let data = build_record(
-            10,
-            crate::parser::RecordType::META_POLYGON as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_POLYGON::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.number_of_points, 3);
-        assert_eq!(record.a_points.len(), 3);
-        assert_eq!(record.a_points[2].x, 50);
-        assert_eq!(record.a_points[2].y, 100);
     }
 
     #[test]
-    fn parse_insufficient_points() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&3_i16.to_le_bytes());
-        payload.extend_from_slice(&10_i16.to_le_bytes());
-        payload.extend_from_slice(&20_i16.to_le_bytes());
-        let data = build_record(
-            10,
-            crate::parser::RecordType::META_POLYGON as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        assert!(META_POLYGON::parse(&mut reader, rs, rf).is_err());
+    fn parse_rejects_invalid_number_of_points() {
+        for (desc, word_count, payload) in [
+            ("negative", 4, &[-1_i16][..]),
+            ("more than the record has", 10, &[3, 10, 20]),
+        ] {
+            let payload: crate::imports::Vec<u8> =
+                payload.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let data = build_record(
+                word_count,
+                crate::parser::RecordType::META_POLYGON as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+
+            assert!(
+                META_POLYGON::parse(&mut reader, rs, rf).is_err(),
+                "{desc}",
+            );
+        }
     }
 }

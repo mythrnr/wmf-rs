@@ -6,7 +6,7 @@
 /// devices.
 ///
 /// The META_PLACEABLE MUST be the first record of the metafile, located
-/// immediately before the META_HEADER Record
+/// immediately before the META_HEADER Record.
 #[derive(Clone, Debug)]
 pub struct META_PLACEABLE {
     /// Key (4 bytes): Identification value that indicates the presence of a
@@ -42,17 +42,20 @@ pub struct META_PLACEABLE {
 }
 
 impl META_PLACEABLE {
+    /// The value of the Key field, which tells this record from META_HEADER.
+    pub(crate) const KEY: u32 = 0x9AC6CDD7;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
-        fields(key = %format!("{key:#010X}")),
+        fields(key = %format_args!("{key:#010X}")),
         err(level = tracing::Level::ERROR, Display),
     ))]
-    pub(in crate::parser::records::control) fn parse<R: crate::Read>(
+    pub(crate) fn parse<R: crate::Read>(
         buf: &mut R,
         key: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::{read_array, read_field, read_with};
 
         let mut consumed_bytes: usize = 0;
         let hwmf = read_field(buf, &mut consumed_bytes)?;
@@ -60,11 +63,7 @@ impl META_PLACEABLE {
             read_with(buf, &mut consumed_bytes, crate::parser::Rect::parse)?;
         let inch = read_field(buf, &mut consumed_bytes)?;
         let reserved = read_field(buf, &mut consumed_bytes)?;
-        // `read::<R, 2>` returns a fixed-length array with `ReadError`, so
-        // it cannot use `read_with` (which expects `ParseError`). Track the
-        // byte count manually.
-        let (checksum, checksum_bytes) = crate::parser::read::<R, 2>(buf)?;
-        consumed_bytes += checksum_bytes;
+        let checksum = read_array(buf, &mut consumed_bytes)?;
 
         Ok((
             Self { key, hwmf, bounding_box, inch, reserved, checksum },

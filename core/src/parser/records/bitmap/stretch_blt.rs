@@ -6,8 +6,8 @@
 ///
 /// There are two forms of META_STRETCHBLT, one which specifies a bitmap as the
 /// source, and the other which uses the playback device context as the source.
-/// Definitions follow for the fields that are the same in the two forms of
-/// META_STRETCHBLT are defined below. The subsections that follow specify the
+/// The fields that are the same in the two forms of META_STRETCHBLT are
+/// defined below. The subsections that follow specify the
 /// packet structures of the two forms of META_STRETCHBLT.
 ///
 /// The expansion or contraction is performed according to the stretching mode
@@ -147,21 +147,32 @@ impl META_STRETCHBLT {
         let y_src = read_field(buf, &mut record_size)?;
         let x_src = read_field(buf, &mut record_size)?;
 
-        let bitmap_specified =
-            u32::from(record_size) != u32::from((record_function >> 8) + 3);
-        let reserved = if bitmap_specified {
-            [0; 2]
-        } else {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-            record_size.consume(c);
-            v
-        };
+        let reserved = super::read_reserved_without_bitmap(
+            buf,
+            &mut record_size,
+            record_function,
+        )?;
         let dest_height = read_field(buf, &mut record_size)?;
         let dest_width = read_field(buf, &mut record_size)?;
         let y_dest = read_field(buf, &mut record_size)?;
         let x_dest = read_field(buf, &mut record_size)?;
 
-        let record = if bitmap_specified {
+        let record = if let Some(reserved) = reserved {
+            Self::WithoutBitmap {
+                record_size,
+                record_function,
+                raster_operation,
+                src_height,
+                src_width,
+                y_src,
+                x_src,
+                reserved,
+                dest_height,
+                dest_width,
+                y_dest,
+                x_dest,
+            }
+        } else {
             let target = read_with(
                 buf,
                 &mut record_size,
@@ -181,21 +192,6 @@ impl META_STRETCHBLT {
                 y_dest,
                 x_dest,
                 target,
-            }
-        } else {
-            Self::WithoutBitmap {
-                record_size,
-                record_function,
-                raster_operation,
-                src_height,
-                src_width,
-                y_src,
-                x_src,
-                reserved,
-                dest_height,
-                dest_width,
-                y_dest,
-                x_dest,
             }
         };
 

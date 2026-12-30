@@ -43,11 +43,10 @@ mod set_line_cap;
 mod set_line_join;
 mod set_miter_limit;
 mod spcl_passthrough2;
-mod startdoc;
+mod start_doc;
+
 #[cfg(test)]
 mod tests;
-
-use crate::imports::*;
 
 /// The META_ESCAPE Record specifies extensions to WMF functionality that are
 /// not directly available through other records defined in the RecordType
@@ -96,7 +95,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the JPEGBuffer field.
         byte_count: u16,
         /// JPEGBuffer (variable): A buffer of JPEG image data.
-        jpeg_buffer: Vec<u8>,
+        jpeg_buffer: crate::imports::Vec<u8>,
     },
     /// The CHECKPNGFORMAT Record queries the driver to see if it can handle
     /// the given PNG image and parses the PNG image to determine whether the
@@ -114,7 +113,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the PNGBuffer field.
         byte_count: u16,
         /// PNGBuffer (variable): A buffer of PNG image data.
-        png_buffer: Vec<u8>,
+        png_buffer: crate::imports::Vec<u8>,
     },
     /// The CLIP_TO_PATH Record applies a function to the current PostScript
     /// clipping path.
@@ -235,10 +234,11 @@ pub enum META_ESCAPE {
         /// output parallelogram in 28.4 FIX device coordinates.
         points: crate::parser::PointL,
         /// Data (variable): The PostScript data.
-        data: Vec<u8>,
+        data: crate::imports::Vec<u8>,
     },
-    /// The END_PATH Record specifies the end of a path.
-    END_PATH {
+    /// The ENDDOC Record notifies the printer driver that the current print
+    /// job is ending.
+    ENDDOC {
         /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
         /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
         /// the WMF record.
@@ -250,9 +250,8 @@ pub enum META_ESCAPE {
         /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
         byte_count: u16,
     },
-    /// The ENDDOC Record notifies the printer driver that the current print
-    /// job is ending.
-    ENDDOC {
+    /// The END_PATH Record specifies the end of a path.
+    END_PATH {
         /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
         /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
         /// the WMF record.
@@ -319,7 +318,7 @@ pub enum META_ESCAPE {
         /// ColorTableBuffer (variable): A buffer containing the color table
         /// that is obtained from the printer driver, which is not required to
         /// be contiguous with the static part of the record.
-        color_table_buffer: Vec<u8>,
+        color_table_buffer: crate::imports::Vec<u8>,
     },
     /// The GETDEVICEUNITS Record gets the current device units.
     GETDEVICEUNITS {
@@ -404,6 +403,20 @@ pub enum META_ESCAPE {
         /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
         byte_count: u16,
     },
+    /// The GETSCALINGFACTOR Record retrieves the scaling factors for the
+    /// x-axis and the y-axis of a printer.
+    GETSCALINGFACTOR {
+        /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
+        /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
+        /// the WMF record.
+        record_size: crate::parser::RecordSize,
+        /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
+        /// this record type. The lower byte MUST match the lower byte of the
+        /// RecordType Enumeration table value META_ESCAPE.
+        record_function: u16,
+        /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
+        byte_count: u16,
+    },
     /// The GET_PS_FEATURESETTING Record is used to query the driver concerning
     /// PostScript features.
     GET_PS_FEATURESETTING {
@@ -423,15 +436,15 @@ pub enum META_ESCAPE {
         /// PostScriptFeatureSetting Enumeration.
         feature: crate::parser::PostScriptFeatureSetting,
     },
-    /// The GETSCALINGFACTOR Record retrieves the scaling factors for the
-    /// x-axis and the y-axis of a printer.
-    GETSCALINGFACTOR {
+    /// The METAFILE_DRIVER Record queries the printer driver about its support
+    /// for metafiles on the output device.
+    METAFILE_DRIVER {
         /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
         /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
-        /// the WMF record.
+        /// this record.
         record_size: crate::parser::RecordSize,
         /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
-        /// this record type. The lower byte MUST match the lower byte of the
+        /// the record type. The lower byte MUST match the lower byte of the
         /// RecordType Enumeration table value META_ESCAPE.
         record_function: u16,
         /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
@@ -485,7 +498,7 @@ pub enum META_ESCAPE {
         /// the number of bytes in the EMF stream that remain to be processed
         /// after this record. Those additional EMF bytes MUST follow in the
         /// EnhancedMetafileData fields of subsequent
-        /// META_ESCAPE_ENHANDED_METAFILE escape records.
+        /// META_ESCAPE_ENHANCED_METAFILE escape records.
         remaining_bytes: u32,
         /// EnhancedMetafileDataSize (4 bytes): A 32-bit unsigned integer that
         /// specifies the total size of the EMF stream embedded in this
@@ -494,21 +507,7 @@ pub enum META_ESCAPE {
         /// EnhancedMetafileData (variable): A segment of an EMF file. The
         /// bytes in consecutive META_ESCAPE_ENHANCED_METAFILE records MUST be
         /// concatenated to represent the entire embedded EMF file.
-        enhanced_metafile_data: Vec<u8>,
-    },
-    /// The METAFILE_DRIVER Record queries the printer driver about its support
-    /// for metafiles on the output device.
-    METAFILE_DRIVER {
-        /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
-        /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
-        /// this record.
-        record_size: crate::parser::RecordSize,
-        /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
-        /// the record type. The lower byte MUST match the lower byte of the
-        /// RecordType Enumeration table value META_ESCAPE.
-        record_function: u16,
-        /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
-        byte_count: u16,
+        enhanced_metafile_data: crate::imports::Vec<u8>,
     },
     /// The NEWFRAME Record informs the printer that the application has
     /// finished writing to a page.
@@ -538,6 +537,22 @@ pub enum META_ESCAPE {
         /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
         byte_count: u16,
     },
+    /// The OPENCHANNEL Record notifies the printer driver that a new print job
+    /// is starting. This is the same function as a STARTDOC Record specified
+    /// with a NULL document and output file name, data in raw mode, and a type
+    /// of zero.
+    OPENCHANNEL {
+        /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
+        /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
+        /// the WMF record.
+        record_size: crate::parser::RecordSize,
+        /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
+        /// this record type. The lower byte MUST match the lower byte of the
+        /// RecordType Enumeration table value META_ESCAPE.
+        record_function: u16,
+        /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
+        byte_count: u16,
+    },
     /// The PASSTHROUGH Record passes through arbitrary data to the printer
     /// driver.
     PASSTHROUGH {
@@ -553,7 +568,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Data field.
         byte_count: u16,
         /// Data (variable): An array of bytes of size ByteCount.
-        data: Vec<u8>,
+        data: crate::imports::Vec<u8>,
     },
     /// The POSTSCRIPT_DATA Record sends arbitrary PostScript data to the
     /// printer driver.
@@ -570,7 +585,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Data field.
         byte_count: u16,
         /// Data (variable): An array of bytes of size ByteCount.
-        data: Vec<u8>,
+        data: crate::imports::Vec<u8>,
     },
     /// The POSTSCRIPT_IDENTIFY Record sets the printer driver to either
     /// PostScript-centric or GDI-centric mode.
@@ -589,7 +604,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Data field.
         byte_count: u16,
         /// Data (variable): An array of bytes of size ByteCount.
-        data: Vec<u8>,
+        data: crate::imports::Vec<u8>,
     },
     /// The POSTSCRIPT_IGNORE Record informs the device to ignore the
     /// PostScript data.
@@ -625,7 +640,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Data field.
         byte_count: u16,
         /// Data (variable): An array of bytes of size ByteCount.
-        data: Vec<u8>,
+        data: crate::imports::Vec<u8>,
     },
     /// The POSTSCRIPT_PASSTHROUGH Record sends arbitrary data directly to the
     /// driver. The driver is expected to only process this data when in
@@ -644,23 +659,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Data field.
         byte_count: u16,
         /// Data (variable): An array of bytes of size ByteCount.
-        data: Vec<u8>,
-    },
-    /// The OPENCHANNEL RECORD notifies the printer driver that a new print job
-    /// is starting. This is the same function as a STARTDOC Record specified
-    /// with a NULL document and output file name, data in raw mode, and a type
-    /// of zero.
-    OPENCHANNEL {
-        /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
-        /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
-        /// the WMF record.
-        record_size: crate::parser::RecordSize,
-        /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
-        /// this record type. The lower byte MUST match the lower byte of the
-        /// RecordType Enumeration table value META_ESCAPE.
-        record_function: u16,
-        /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
-        byte_count: u16,
+        data: crate::imports::Vec<u8>,
     },
     /// The QUERYDIBSUPPORT Record queries the driver about its support for DIB
     /// Objects.
@@ -692,7 +691,7 @@ pub enum META_ESCAPE {
         /// size, in bytes, of the Query field. This MUST be 0x0002.
         byte_count: u16,
         /// Query (2 bytes): A 16-bit unsigned integer that MUST be a value
-        /// from the MetafileEscapes Enumeraton. This record specifies a query
+        /// from the MetafileEscapes Enumeration. This record specifies a query
         /// of whether this escape is supported.
         query: crate::parser::MetafileEscapes,
     },
@@ -711,7 +710,7 @@ pub enum META_ESCAPE {
         byte_count: u16,
         /// ColorTable (variable): A ByteCount length byte array containing the
         /// color table.
-        color_table: Vec<u8>,
+        color_table: crate::imports::Vec<u8>,
     },
     /// The SETCOPYCOUNT Record sets the number of copies.
     SETCOPYCOUNT {
@@ -808,7 +807,7 @@ pub enum META_ESCAPE {
         size: u16,
         /// RawData (variable): The Size-length byte array of unprocessed
         /// private data to send to the printer driver.
-        raw_data: Vec<u8>,
+        raw_data: crate::imports::Vec<u8>,
     },
     /// The STARTDOC Record informs the printer driver that a new print job is
     /// starting.
@@ -827,7 +826,7 @@ pub enum META_ESCAPE {
         byte_count: u16,
         /// DocName (variable): A string of ByteCount 8-bit characters that
         /// contains the name of the document.
-        doc_name: Vec<u8>,
+        doc_name: crate::imports::Vec<u8>,
     },
 }
 
@@ -841,20 +840,17 @@ impl META_ESCAPE {
         ),
         err(level = tracing::Level::ERROR, Display),
     ))]
-    #[allow(clippy::too_many_lines)]
     pub fn parse<R: crate::Read>(
         buf: &mut R,
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_ESCAPE,
         )?;
 
-        let escape = read_with(
+        let escape = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::MetafileEscapes::parse,
@@ -911,11 +907,11 @@ impl META_ESCAPE {
                     record_function,
                 )?
             }
-            crate::parser::MetafileEscapes::END_PATH => {
-                Self::parse_as_END_PATH(buf, record_size, record_function)?
-            }
             crate::parser::MetafileEscapes::ENDDOC => {
                 Self::parse_as_ENDDOC(buf, record_size, record_function)?
+            }
+            crate::parser::MetafileEscapes::END_PATH => {
+                Self::parse_as_END_PATH(buf, record_size, record_function)?
             }
             crate::parser::MetafileEscapes::EPSPRINTING => {
                 Self::parse_as_EPSPRINTING(buf, record_size, record_function)?
@@ -964,13 +960,6 @@ impl META_ESCAPE {
                     record_function,
                 )?
             }
-            crate::parser::MetafileEscapes::GET_PS_FEATURESETTING => {
-                Self::parse_as_GET_PS_FEATURESETTING(
-                    buf,
-                    record_size,
-                    record_function,
-                )?
-            }
             crate::parser::MetafileEscapes::GETSCALINGFACTOR => {
                 Self::parse_as_GETSCALINGFACTOR(
                     buf,
@@ -978,8 +967,8 @@ impl META_ESCAPE {
                     record_function,
                 )?
             }
-            crate::parser::MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE => {
-                Self::parse_as_META_ESCAPE_ENHANCED_METAFILE(
+            crate::parser::MetafileEscapes::GET_PS_FEATURESETTING => {
+                Self::parse_as_GET_PS_FEATURESETTING(
                     buf,
                     record_size,
                     record_function,
@@ -992,11 +981,21 @@ impl META_ESCAPE {
                     record_function,
                 )?
             }
+            crate::parser::MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE => {
+                Self::parse_as_META_ESCAPE_ENHANCED_METAFILE(
+                    buf,
+                    record_size,
+                    record_function,
+                )?
+            }
             crate::parser::MetafileEscapes::NEWFRAME => {
                 Self::parse_as_NEWFRAME(buf, record_size, record_function)?
             }
             crate::parser::MetafileEscapes::NEXTBAND => {
                 Self::parse_as_NEXTBAND(buf, record_size, record_function)?
+            }
+            crate::parser::MetafileEscapes::OPENCHANNEL => {
+                Self::parse_as_OPENCHANNEL(buf, record_size, record_function)?
             }
             crate::parser::MetafileEscapes::PASSTHROUGH => {
                 Self::parse_as_PASSTHROUGH(buf, record_size, record_function)?
@@ -1035,9 +1034,6 @@ impl META_ESCAPE {
                     record_size,
                     record_function,
                 )?
-            }
-            crate::parser::MetafileEscapes::OPENCHANNEL => {
-                Self::parse_as_OPENCHANNEL(buf, record_size, record_function)?
             }
             crate::parser::MetafileEscapes::QUERYDIBSUPPORT => {
                 Self::parse_as_QUERYDIBSUPPORT(
@@ -1087,5 +1083,38 @@ impl META_ESCAPE {
         };
 
         Ok(record)
+    }
+}
+
+impl META_ESCAPE {
+    /// Reads what follows the escape function if there is no data. Returns
+    /// ByteCount, which MUST be zero.
+    fn read_empty_payload<R: crate::Read>(
+        buf: &mut R,
+        record_size: &mut crate::parser::RecordSize,
+    ) -> Result<u16, crate::parser::ParseError> {
+        let byte_count = crate::parser::records::read_field(buf, record_size)?;
+
+        crate::parser::ParseError::expect_eq("byte_count", byte_count, 0x0000)?;
+
+        crate::parser::records::consume_remaining_bytes(buf, *record_size)?;
+
+        Ok(byte_count)
+    }
+
+    /// Reads a 16-bit size and as many bytes of data, which are the last field
+    /// of the record. Returns the size and the data.
+    fn read_sized_payload<R: crate::Read>(
+        buf: &mut R,
+        record_size: &mut crate::parser::RecordSize,
+    ) -> Result<(u16, crate::imports::Vec<u8>), crate::parser::ParseError> {
+        use crate::parser::records::{read_bytes_field, read_field};
+
+        let size = read_field(buf, record_size)?;
+        let data = read_bytes_field(buf, record_size, usize::from(size))?;
+
+        crate::parser::records::consume_remaining_bytes(buf, *record_size)?;
+
+        Ok((size, data))
     }
 }

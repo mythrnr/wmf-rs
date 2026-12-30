@@ -32,7 +32,7 @@ impl META_CREATEBRUSHINDIRECT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
+        use crate::parser::records::read_with;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -46,14 +46,11 @@ impl META_CREATEBRUSHINDIRECT {
 
         Ok(Self { record_size, record_function, log_brush })
     }
+}
 
+impl META_CREATEBRUSHINDIRECT {
     pub fn create_brush(&self) -> crate::parser::Brush {
         match self.log_brush.clone() {
-            crate::parser::LogBrush::DIBPatternPT => {
-                crate::parser::Brush::Solid {
-                    color_ref: crate::parser::ColorRef::black(),
-                }
-            }
             crate::parser::LogBrush::Hatched { color_ref, brush_hatch } => {
                 crate::parser::Brush::Hatched { color_ref, brush_hatch }
             }
@@ -65,5 +62,50 @@ impl META_CREATEBRUSHINDIRECT {
                 color_ref: crate::parser::ColorRef::black(),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{Brush, ColorRef, HatchStyle, LogBrush};
+
+    #[test]
+    fn create_brush_falls_back_to_black() {
+        let color_ref = || ColorRef { red: 1, green: 2, blue: 3, reserved: 0 };
+        let create = |log_brush| {
+            META_CREATEBRUSHINDIRECT {
+                record_size: crate::parser::RecordSize::from_raw(0),
+                record_function: 0,
+                log_brush,
+            }
+            .create_brush()
+        };
+        let is_solid = |brush, rgb| match brush {
+            Brush::Solid { color_ref: c } => (c.red, c.green, c.blue) == rgb,
+            _ => false,
+        };
+
+        for log_brush in
+            [LogBrush::DIBPattern, LogBrush::DIBPatternPT, LogBrush::Pattern]
+        {
+            assert!(is_solid(create(log_brush), (0, 0, 0)));
+        }
+
+        assert!(is_solid(
+            create(LogBrush::Solid { color_ref: color_ref() }),
+            (1, 2, 3),
+        ));
+        assert!(matches!(create(LogBrush::Null), Brush::Null));
+        assert!(matches!(
+            create(LogBrush::Hatched {
+                color_ref: color_ref(),
+                brush_hatch: HatchStyle::HS_CROSS,
+            }),
+            Brush::Hatched {
+                color_ref: ColorRef { red: 1, green: 2, blue: 3, .. },
+                brush_hatch: HatchStyle::HS_CROSS,
+            },
+        ));
     }
 }

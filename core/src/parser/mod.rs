@@ -3,49 +3,24 @@ mod objects;
 mod records;
 
 pub use self::{constants::*, objects::*, records::*};
-use crate::imports::*;
-
-// ---------------------------------------------------------------------------
-// Error types
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
 pub enum ParseError {
     #[snafu(display("failed to read buffer: {cause}"))]
     FailedReadBuffer { cause: ReadError },
-    /// `cause` is a `Cow<'static, str>` so call sites can pass a
-    /// `&'static str` literal without allocating, and still fall
-    /// back to a formatted `String` when the message embeds runtime
-    /// values.
-    #[snafu(display("not supported: {cause}"))]
-    NotSupported { cause: Cow<'static, str> },
-    #[snafu(display("unexpected enum value: {cause}"))]
-    UnexpectedEnumValue { cause: Cow<'static, str> },
-    #[snafu(display("unexpected bytes pattern: {cause}"))]
-    UnexpectedPattern { cause: Cow<'static, str> },
-    /// A fixed-value field carried a value other than the one the
-    /// specification mandates (e.g. magic numbers, reserved markers).
-    /// `width_bits` records the source field width (8/16/32/64) so the
-    /// hex display preserves the leading zeros that the original
-    /// `{:#06X}` / `{:#010X}` patterns conveyed.
-    #[snafu(display(
-        "field `{field}` mismatched: actual {actual:#0w$x}, expected \
-         {expected:#0w$x}",
-        w = hex_width(*width_bits),
-    ))]
-    MismatchedField {
-        field: &'static str,
-        actual: u64,
-        expected: u64,
-        width_bits: u8,
-    },
+    /// A field that the specification requires to be non-negative
+    /// carried a negative value (e.g. signed length / count fields).
+    /// Negative values lose their bit-width meaning when widened to
+    /// `i64`, so this variant displays decimal rather than hex.
+    #[snafu(display("field `{field}` must be non-negative: actual {actual}"))]
+    FieldNegative { field: &'static str, actual: i64 },
     /// A field exceeded its allowed maximum, either by specification or
     /// by an internal sanity bound. `width_bits` controls the hex
     /// display width as for `MismatchedField`.
     #[snafu(display(
         "field `{field}` out of range: actual {actual:#0w$x}, max \
          {max:#0w$x}",
-        w = hex_width(*width_bits),
+        w = ParseError::hex_width(*width_bits),
     ))]
     FieldOutOfRange {
         field: &'static str,
@@ -53,25 +28,43 @@ pub enum ParseError {
         max: u64,
         width_bits: u8,
     },
-    /// A field that the specification requires to be non-negative
-    /// carried a negative value (e.g. signed length / count fields).
-    /// Negative values lose their bit-width meaning when widened to
-    /// `i64`, so this variant displays decimal rather than hex.
-    #[snafu(display("field `{field}` must be non-negative: actual {actual}"))]
-    FieldNegative { field: &'static str, actual: i64 },
+    /// A fixed-value field carried a value other than the one the
+    /// specification mandates (e.g. magic numbers, reserved markers).
+    /// `width_bits` records the source field width (8/16/32/64) so the
+    /// hex display shows the leading zeros.
+    #[snafu(display(
+        "field `{field}` mismatched: actual {actual:#0w$x}, expected \
+         {expected:#0w$x}",
+        w = ParseError::hex_width(*width_bits),
+    ))]
+    MismatchedField {
+        field: &'static str,
+        actual: u64,
+        expected: u64,
+        width_bits: u8,
+    },
+    /// `cause` is a `Cow<'static, str>` so call sites can pass a
+    /// `&'static str` literal without allocating, and still fall
+    /// back to a formatted `String` when the message embeds runtime
+    /// values.
+    #[snafu(display("not supported: {cause}"))]
+    NotSupported { cause: crate::imports::Cow<'static, str> },
+    #[snafu(display("unexpected enum value: {cause}"))]
+    UnexpectedEnumValue { cause: crate::imports::Cow<'static, str> },
+    #[snafu(display("unexpected bytes pattern: {cause}"))]
+    UnexpectedPattern { cause: crate::imports::Cow<'static, str> },
 }
 
 impl ParseError {
     /// Returns `Ok(())` if `actual == expected`, otherwise produces
     /// `MismatchedField` carrying the field name, both values, and the
-    /// source bit width so the diagnostic display can keep the
-    /// zero-padded hex format that the per-call-site `{:#06X}` /
-    /// `{:#010X}` patterns used to provide.
+    /// source bit width so the diagnostic display can pad the hex values
+    /// with zeros.
     ///
     /// Generic over `T` so callers pass the field through directly
     /// (`expect_eq("byte_count", byte_count, 0x0004)`); `size_of::<T>()`
     /// then yields the bit width without an extra argument.
-    pub(crate) fn expect_eq<T>(
+    fn expect_eq<T>(
         field: &'static str,
         actual: T,
         expected: T,
@@ -86,7 +79,7 @@ impl ParseError {
                 field,
                 actual: actual.into(),
                 expected: expected.into(),
-                width_bits: bits_of::<T>(),
+                width_bits: Self::bits_of::<T>(),
             })
         }
     }
@@ -95,11 +88,7 @@ impl ParseError {
     /// `FieldOutOfRange`. Used for spec-defined upper bounds and our
     /// own DoS guards alike. Generic over `T` for the same reason as
     /// `expect_eq`.
-    pub(crate) fn expect_le<T>(
-        field: &'static str,
-        actual: T,
-        max: T,
-    ) -> Result<(), Self>
+    fn expect_le<T>(field: &'static str, actual: T, max: T) -> Result<(), Self>
     where
         T: Copy + PartialOrd + Into<u64>,
     {
@@ -110,7 +99,7 @@ impl ParseError {
                 field,
                 actual: actual.into(),
                 max: max.into(),
-                width_bits: bits_of::<T>(),
+                width_bits: Self::bits_of::<T>(),
             })
         }
     }
@@ -119,7 +108,7 @@ impl ParseError {
     /// `FieldNegative`. Centralizes the recurring "signed length /
     /// count must be non-negative" check. Accepts any signed integer
     /// that widens to `i64`.
-    pub(crate) fn expect_non_negative<T>(
+    fn expect_non_negative<T>(
         field: &'static str,
         actual: T,
     ) -> Result<(), Self>
@@ -134,31 +123,20 @@ impl ParseError {
     }
 }
 
-/// Returns the bit width of `T` (8/16/32/64). Used to thread the source
-/// integer width through to the structured `ParseError` variants so
-/// their `Display` can emit hex with the appropriate zero padding.
-const fn bits_of<T>() -> u8 {
-    (core::mem::size_of::<T>() * 8) as u8
-}
+impl ParseError {
+    /// Returns the bit width of `T` (8/16/32/64). Used to thread the source
+    /// integer width through to the structured `ParseError` variants so
+    /// their `Display` can emit hex with the appropriate zero padding.
+    const fn bits_of<T>() -> u8 {
+        (core::mem::size_of::<T>() * u8::BITS as usize) as u8
+    }
 
-/// Maps a bit width (8/16/32/64) to the formatter `width` argument
-/// expected by `{:#0w$x}`. The `#` flag emits the `0x` prefix and the
-/// `0` flag pads with zeros, so the total width includes those two
-/// prefix characters and the underlying hex digits.
-const fn hex_width(width_bits: u8) -> usize {
-    // hex digits = bits / 4; total width adds 2 for the `0x` prefix.
-    (width_bits as usize) / 4 + 2
-}
-
-#[derive(Clone, Debug, snafu::prelude::Snafu)]
-#[snafu(display("failed to read buffer: {cause}"))]
-pub struct ReadError {
-    cause: String,
-}
-
-impl ReadError {
-    pub fn new(err: impl core::fmt::Display) -> Self {
-        Self { cause: err.to_string() }
+    /// Maps a bit width (8/16/32/64) to the formatter `width` argument
+    /// expected by `{:#0w$x}`. The `#` flag emits the `0x` prefix and the
+    /// `0` flag pads with zeros, so the total width includes those two
+    /// prefix characters and the underlying hex digits.
+    const fn hex_width(width_bits: u8) -> usize {
+        (width_bits as usize) / 4 + 2
     }
 }
 
@@ -168,12 +146,25 @@ impl From<ReadError> for ParseError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Low-level byte I/O primitives
-// ---------------------------------------------------------------------------
+#[derive(Clone, Debug, snafu::prelude::Snafu)]
+#[snafu(display("failed to read buffer: {cause}"))]
+pub struct ReadError {
+    cause: crate::imports::String,
+}
+
+impl ReadError {
+    pub fn new(err: impl core::fmt::Display) -> Self {
+        use crate::imports::ToString;
+
+        Self { cause: err.to_string() }
+    }
+}
+
+/// The largest number of bytes that are read at once.
+const READ_CHUNK_SIZE: usize = 4096;
 
 #[inline]
-pub(in crate::parser) fn read<R: crate::Read, const N: usize>(
+fn read<R: crate::Read, const N: usize>(
     buf: &mut R,
 ) -> Result<([u8; N], usize), ReadError> {
     let mut buffer = [0u8; N];
@@ -186,17 +177,16 @@ pub(in crate::parser) fn read<R: crate::Read, const N: usize>(
 pub(crate) fn read_variable<R: crate::Read>(
     buf: &mut R,
     len: usize,
-) -> Result<(Vec<u8>, usize), ReadError> {
+) -> Result<(crate::imports::Vec<u8>, usize), ReadError> {
+    use crate::imports::Vec;
+
     // For small payloads `vec![0u8; len]` is the cheapest path: one
     // allocation, one memset, one `read`. For larger payloads (e.g.
     // multi-MB DIB pixel data) the up-front zero-fill becomes a
     // measurable second pass over memory, so we switch over to
     // reading through a stack scratch buffer and `extend_from_slice`
     // into a Vec that started life uninitialized — staying entirely
-    // within safe Rust. The threshold matches the chunk size used
-    // elsewhere (e.g. `records::consume_remaining_bytes`) for
-    // consistency.
-    const CHUNK: usize = 4096;
+    // within safe Rust.
     // `len` usually comes from the file and can claim gigabytes that never
     // follow, so only this much is reserved before any data has been read.
     const MAX_INITIAL_CAPACITY: usize = 64 * 1024;
@@ -205,14 +195,14 @@ pub(crate) fn read_variable<R: crate::Read>(
         return Ok((Vec::new(), 0));
     }
 
-    if len <= CHUNK {
+    if len <= READ_CHUNK_SIZE {
         let mut buffer = vec![0u8; len];
         read_exact(buf, &mut buffer)?;
         return Ok((buffer, len));
     }
 
     let mut buffer = Vec::with_capacity(len.min(MAX_INITIAL_CAPACITY));
-    let mut scratch = [0u8; CHUNK];
+    let mut scratch = [0u8; READ_CHUNK_SIZE];
     let mut remaining = len;
     while remaining > 0 {
         let to_read = remaining.min(scratch.len());
@@ -229,27 +219,24 @@ pub(crate) fn read_variable<R: crate::Read>(
 /// Defers to `embedded_io::Read::read_exact`, which already loops
 /// over short reads and surfaces an `UnexpectedEof` variant — and
 /// which a `Read` impl can override with a more efficient bulk
-/// read. The hand-rolled loop this replaced was duplicating that
-/// default behavior.
+/// read.
 fn read_exact<R: crate::Read>(
     buf: &mut R,
     buffer: &mut [u8],
 ) -> Result<(), ReadError> {
     let total = buffer.len();
     buf.read_exact(buffer).map_err(|err| match err {
-        embedded_io::ReadExactError::UnexpectedEof => ReadError::new(format!(
-            "expected {total} bytes read, but the data ended early \
-             (unexpected end of record or stream)"
-        )),
+        embedded_io::ReadExactError::UnexpectedEof => {
+            ReadError::new(format_args!(
+                "expected {total} bytes read, but the data ended early \
+                 (unexpected end of record or stream)"
+            ))
+        }
         embedded_io::ReadExactError::Other(inner) => {
-            ReadError::new(format!("{inner:?}"))
+            ReadError::new(format_args!("{inner:?}"))
         }
     })
 }
-
-// ---------------------------------------------------------------------------
-// Trait foundations used by record / object parsers
-// ---------------------------------------------------------------------------
 
 /// Type-driven dispatch for little-endian fixed-width integer reads.
 ///
@@ -321,32 +308,6 @@ impl ReadLeField for u32 {
     }
 }
 
-/// Abstract interface for tracking how many bytes have been consumed from
-/// a buffer. Implemented for both `RecordSize` (used by record parsers
-/// that have a known frame) and `usize` (used by object/control parsers
-/// that just thread a counter through the call graph).
-pub(crate) trait ConsumeTracker {
-    fn track(&mut self, consumed_bytes: usize);
-}
-
-impl ConsumeTracker for usize {
-    #[inline]
-    fn track(&mut self, consumed_bytes: usize) {
-        *self += consumed_bytes;
-    }
-}
-
-impl ConsumeTracker for crate::parser::RecordSize {
-    #[inline]
-    fn track(&mut self, consumed_bytes: usize) {
-        self.consume(consumed_bytes);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// High-level utilities
-// ---------------------------------------------------------------------------
-
 /// Converts the given byte slice to a UTF-8 string using the specified
 /// character set.
 ///
@@ -366,40 +327,117 @@ impl ConsumeTracker for crate::parser::RecordSize {
 fn bytes_into_utf8(
     bytes: &[u8],
     charset: crate::parser::CharacterSet,
-) -> Result<String, crate::parser::ParseError> {
+) -> Result<crate::imports::String, crate::parser::ParseError> {
     if charset == crate::parser::CharacterSet::SYMBOL_CHARSET {
         // The symbol-charset lookup table never maps to `\0`, so a second
         // pass to strip null characters would be a no-op allocation.
-        Ok(bytes
+        return Ok(bytes
             .iter()
-            .filter_map(|&v| crate::parser::map_symbol_charset(v))
-            .collect::<String>())
+            .filter_map(|&v| map_symbol_charset(v))
+            .collect::<crate::imports::String>());
+    }
+
+    let encoding: &'static encoding_rs::Encoding = charset.into();
+    let (cow, _, had_errors) = encoding.decode(bytes);
+
+    if had_errors {
+        return Err(crate::parser::ParseError::UnexpectedPattern {
+            cause: "Failed to decode string with specified charset".into(),
+        });
+    }
+
+    // Avoid the unconditional `cow.replace('\0', "")` allocation
+    // when the decoded text contains no NUL bytes (the common case
+    // for well-formed inputs); otherwise strip them in-place.
+    if cow.contains('\0') {
+        let mut owned = cow.into_owned();
+        owned.retain(|c| c != '\0');
+        Ok(owned)
     } else {
-        let encoding: &'static encoding_rs::Encoding = charset.into();
-        let (cow, _, had_errors) = encoding.decode(bytes);
+        Ok(cow.into_owned())
+    }
+}
 
-        if had_errors {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: "Failed to decode string with specified charset".into(),
-            });
-        }
-
-        // Avoid the unconditional `cow.replace('\0', "")` allocation
-        // when the decoded text contains no NUL bytes (the common case
-        // for well-formed inputs); otherwise strip them in-place.
-        if cow.contains('\0') {
-            let mut owned = cow.into_owned();
-            owned.retain(|c| c != '\0');
-            Ok(owned)
-        } else {
-            Ok(cow.into_owned())
-        }
+/// Maps a single byte through the Symbol-typeface table.
+///
+/// Bytes outside the table return `None`, which `bytes_into_utf8`
+/// uses to drop them. The `match` lets the compiler emit a jump
+/// table without any runtime `BTreeMap` lookup. A handful of
+/// glyphs (e.g. ®, ©, ™) appear at two code points per the
+/// Symbol-typeface table; the duplicate arms are kept verbatim
+/// for readability rather than collapsed with `|`.
+#[allow(clippy::match_same_arms)]
+#[rustfmt::skip]
+const fn map_symbol_charset(byte: u8) -> Option<char> {
+    // via: https://en.wikipedia.org/wiki/Symbol_(typeface)
+    match byte {
+        // 2x
+        0x20 => Some(' '), 0x21 => Some('!'), 0x22 => Some('∀'), 0x23 => Some('#'),
+        0x24 => Some('∃'), 0x25 => Some('%'), 0x26 => Some('&'), 0x27 => Some('∍'),
+        0x28 => Some('('), 0x29 => Some(')'), 0x2A => Some('*'), 0x2B => Some('+'),
+        0x2C => Some(','), 0x2D => Some('-'), 0x2E => Some('.'), 0x2F => Some('/'),
+        // 3x
+        0x30 => Some('0'), 0x31 => Some('1'), 0x32 => Some('2'), 0x33 => Some('3'),
+        0x34 => Some('4'), 0x35 => Some('5'), 0x36 => Some('6'), 0x37 => Some('7'),
+        0x38 => Some('8'), 0x39 => Some('9'), 0x3A => Some(':'), 0x3B => Some(';'),
+        0x3C => Some('<'), 0x3D => Some('='), 0x3E => Some('>'), 0x3F => Some('?'),
+        // 4x
+        0x40 => Some('≅'), 0x41 => Some('Α'), 0x42 => Some('Β'), 0x43 => Some('Χ'),
+        0x44 => Some('Δ'), 0x45 => Some('Ε'), 0x46 => Some('Φ'), 0x47 => Some('Γ'),
+        0x48 => Some('Η'), 0x49 => Some('Ι'), 0x4A => Some('ϑ'), 0x4B => Some('Κ'),
+        0x4C => Some('Λ'), 0x4D => Some('Μ'), 0x4E => Some('Ν'), 0x4F => Some('Ο'),
+        // 5x
+        0x50 => Some('Π'), 0x51 => Some('Θ'), 0x52 => Some('Ρ'), 0x53 => Some('Σ'),
+        0x54 => Some('Τ'), 0x55 => Some('Υ'), 0x56 => Some('ς'), 0x57 => Some('Ω'),
+        0x58 => Some('Ξ'), 0x59 => Some('Ψ'), 0x5A => Some('Ζ'), 0x5B => Some('['),
+        0x5C => Some('∴'), 0x5D => Some(']'), 0x5E => Some('⊥'), 0x5F => Some('_'),
+        // 6x
+        0x60 => Some('‾'), 0x61 => Some('α'), 0x62 => Some('β'), 0x63 => Some('χ'),
+        0x64 => Some('δ'), 0x65 => Some('ε'), 0x66 => Some('φ'), 0x67 => Some('γ'),
+        0x68 => Some('η'), 0x69 => Some('ι'), 0x6A => Some('ϕ'), 0x6B => Some('κ'),
+        0x6C => Some('λ'), 0x6D => Some('μ'), 0x6E => Some('ν'), 0x6F => Some('ο'),
+        // 7x
+        0x70 => Some('π'), 0x71 => Some('θ'), 0x72 => Some('ρ'), 0x73 => Some('σ'),
+        0x74 => Some('τ'), 0x75 => Some('υ'), 0x76 => Some('ϖ'), 0x77 => Some('ω'),
+        0x78 => Some('ξ'), 0x79 => Some('ψ'), 0x7A => Some('ζ'), 0x7B => Some('{'),
+        0x7C => Some('|'), 0x7D => Some('}'), 0x7E => Some('~'),
+        // Ax
+        0xA0 => Some('€'), 0xA1 => Some('ϒ'), 0xA2 => Some('′'), 0xA3 => Some('≤'),
+        0xA4 => Some('⁄'), 0xA5 => Some('∞'), 0xA6 => Some('ƒ'), 0xA7 => Some('♣'),
+        0xA8 => Some('♦'), 0xA9 => Some('♥'), 0xAA => Some('♠'), 0xAB => Some('↔'),
+        0xAC => Some('←'), 0xAD => Some('↑'), 0xAE => Some('→'), 0xAF => Some('↓'),
+        // Bx
+        0xB0 => Some('°'), 0xB1 => Some('±'), 0xB2 => Some('″'), 0xB3 => Some('≥'),
+        0xB4 => Some('×'), 0xB5 => Some('∝'), 0xB6 => Some('∂'), 0xB7 => Some('•'),
+        0xB8 => Some('÷'), 0xB9 => Some('≠'), 0xBA => Some('≡'), 0xBB => Some('≈'),
+        0xBC => Some('…'), 0xBD => Some('⏐'), 0xBE => Some('⎯'), 0xBF => Some('↵'),
+        // Cx
+        0xC0 => Some('ℵ'), 0xC1 => Some('ℑ'), 0xC2 => Some('ℜ'), 0xC3 => Some('℘'),
+        0xC4 => Some('⊗'), 0xC5 => Some('⊕'), 0xC6 => Some('∅'), 0xC7 => Some('∩'),
+        0xC8 => Some('∪'), 0xC9 => Some('⊃'), 0xCA => Some('⊇'), 0xCB => Some('⊄'),
+        0xCC => Some('⊂'), 0xCD => Some('⊆'), 0xCE => Some('∈'), 0xCF => Some('∉'),
+        // Dx
+        0xD0 => Some('∠'), 0xD1 => Some('∇'), 0xD2 => Some('®'), 0xD3 => Some('©'),
+        0xD4 => Some('™'), 0xD5 => Some('∏'), 0xD6 => Some('√'), 0xD7 => Some('⋅'),
+        0xD8 => Some('¬'), 0xD9 => Some('∧'), 0xDA => Some('∨'), 0xDB => Some('⇔'),
+        0xDC => Some('⇐'), 0xDD => Some('⇑'), 0xDE => Some('⇒'), 0xDF => Some('⇓'),
+        // Ex
+        0xE0 => Some('◊'), 0xE1 => Some('⟨'), 0xE2 => Some('®'), 0xE3 => Some('©'),
+        0xE4 => Some('™'), 0xE5 => Some('∑'), 0xE6 => Some('⎛'), 0xE7 => Some('⎜'),
+        0xE8 => Some('⎝'), 0xE9 => Some('⎡'), 0xEA => Some('⎢'), 0xEB => Some('⎣'),
+        0xEC => Some('⎧'), 0xED => Some('⎨'), 0xEE => Some('⎩'), 0xEF => Some('⎪'),
+        // Fx
+        0xF1 => Some('⟩'), 0xF2 => Some('∫'), 0xF3 => Some('⌠'), 0xF4 => Some('⎮'),
+        0xF5 => Some('⌡'), 0xF6 => Some('⎞'), 0xF7 => Some('⎟'), 0xF8 => Some('⎠'),
+        0xF9 => Some('⎤'), 0xFA => Some('⎥'), 0xFB => Some('⎦'), 0xFC => Some('⎫'),
+        0xFD => Some('⎬'), 0xFE => Some('⎭'),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ParseError, ReadLeField};
+    use super::ParseError;
 
     #[test]
     fn expect_eq_passes_on_match() {
@@ -492,6 +530,8 @@ mod tests {
 
     #[test]
     fn read_i16_from_le_bytes_ok() {
+        use super::ReadLeField;
+
         let data = (-1234_i16).to_le_bytes();
         let mut reader = &data[..];
         let (val, consumed) = i16::read_le(&mut reader).unwrap();
@@ -501,6 +541,8 @@ mod tests {
 
     #[test]
     fn read_u16_from_le_bytes_ok() {
+        use super::ReadLeField;
+
         let data = 0xABCD_u16.to_le_bytes();
         let mut reader = &data[..];
         let (val, consumed) = u16::read_le(&mut reader).unwrap();
@@ -510,6 +552,8 @@ mod tests {
 
     #[test]
     fn read_u32_from_le_bytes_ok() {
+        use super::ReadLeField;
+
         let data = 0xDEADBEEF_u32.to_le_bytes();
         let mut reader = &data[..];
         let (val, consumed) = u32::read_le(&mut reader).unwrap();
@@ -519,6 +563,8 @@ mod tests {
 
     #[test]
     fn read_i32_from_le_bytes_ok() {
+        use super::ReadLeField;
+
         let data = (-99999_i32).to_le_bytes();
         let mut reader = &data[..];
         let (val, consumed) = i32::read_le(&mut reader).unwrap();
@@ -528,6 +574,8 @@ mod tests {
 
     #[test]
     fn read_u8_from_le_bytes_ok() {
+        use super::ReadLeField;
+
         let data = [0xFF];
         let mut reader = &data[..];
         let (val, consumed) = u8::read_le(&mut reader).unwrap();
@@ -536,27 +584,18 @@ mod tests {
     }
 
     #[test]
-    fn read_variable_exact() {
-        let data = [1, 2, 3, 4, 5];
-        let mut reader = &data[..];
-        let (result, consumed) = super::read_variable(&mut reader, 5).unwrap();
-        assert_eq!(result, vec![1, 2, 3, 4, 5]);
-        assert_eq!(consumed, 5);
-    }
+    fn read_variable_reads_all_or_fails() {
+        for (data, len, expected) in [
+            (&[1_u8, 2, 3, 4, 5][..], 5, Some(&[1_u8, 2, 3, 4, 5][..])),
+            (&[], 0, Some(&[])),
+            (&[1, 2, 3], 5, None),
+            (&[0; 3], 10, None),
+        ] {
+            let actual = super::read_variable(&mut &data[..], len).ok();
+            let expected = expected.map(|v| (v.to_vec(), len));
 
-    #[test]
-    fn read_variable_partial_read_fails() {
-        let data = [1, 2, 3];
-        let mut reader = &data[..];
-        assert!(super::read_variable(&mut reader, 5).is_err());
-    }
-
-    #[test]
-    fn read_variable_zero_length() {
-        let mut reader: &[u8] = &[];
-        let (data, consumed) = super::read_variable(&mut reader, 0).unwrap();
-        assert!(data.is_empty());
-        assert_eq!(consumed, 0);
+            assert_eq!(actual, expected, "{len} bytes of {data:?}");
+        }
     }
 
     #[test]
@@ -576,21 +615,45 @@ mod tests {
 
     #[test]
     fn read_u16_from_empty_buffer() {
+        use super::ReadLeField;
+
         let mut reader: &[u8] = &[];
         assert!(u16::read_le(&mut reader).is_err());
     }
 
     #[test]
     fn read_u32_from_short_buffer() {
+        use super::ReadLeField;
+
         let data = [0u8; 2];
         let mut reader = &data[..];
         assert!(u32::read_le(&mut reader).is_err());
     }
 
     #[test]
-    fn read_variable_insufficient_data() {
-        let data = [0u8; 3];
-        let mut reader = &data[..];
-        assert!(super::read_variable(&mut reader, 10).is_err());
+    fn read_errors_tell_the_cause() {
+        use crate::imports::ToString;
+
+        struct BrokenReader;
+
+        impl embedded_io::ErrorType for BrokenReader {
+            type Error = embedded_io::ErrorKind;
+        }
+
+        impl crate::Read for BrokenReader {
+            fn read(&mut self, _: &mut [u8]) -> Result<usize, Self::Error> {
+                Err(embedded_io::ErrorKind::TimedOut)
+            }
+        }
+
+        assert_eq!(
+            super::read::<_, 4>(&mut &[0; 3][..]).unwrap_err().to_string(),
+            "failed to read buffer: expected 4 bytes read, but the data ended \
+             early (unexpected end of record or stream)",
+        );
+        assert_eq!(
+            super::read::<_, 4>(&mut BrokenReader).unwrap_err().to_string(),
+            "failed to read buffer: TimedOut",
+        );
     }
 }

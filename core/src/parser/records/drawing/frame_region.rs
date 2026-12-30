@@ -14,7 +14,7 @@ pub struct META_FRAMEREGION {
     /// Object Table to get the region to be framed.
     pub region: u16,
     /// Brush (2 bytes): A 16-bit unsigned integer used to index into the WMF
-    /// Object Table to get the Brush to use for filling the region.
+    /// Object Table to get the brush to use for framing the region.
     pub brush: u16,
     /// Height (2 bytes): A 16-bit signed integer that defines the height, in
     /// logical units, of the region frame.
@@ -39,17 +39,15 @@ impl META_FRAMEREGION {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::read_field;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_FRAMEREGION,
         )?;
 
-        let region = read_field(buf, &mut record_size)?;
-        let brush = read_field(buf, &mut record_size)?;
-        let height = read_field(buf, &mut record_size)?;
-        let width = read_field(buf, &mut record_size)?;
+        let region = crate::parser::records::read_field(buf, &mut record_size)?;
+        let brush = crate::parser::records::read_field(buf, &mut record_size)?;
+        let height = crate::parser::records::read_field(buf, &mut record_size)?;
+        let width = crate::parser::records::read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

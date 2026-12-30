@@ -1,3 +1,5 @@
+use crate::imports::*;
+
 /// The Pen Object specifies the style, width, and color of a pen.
 #[derive(Clone, Debug)]
 pub struct Pen {
@@ -63,57 +65,61 @@ impl PenStyleSubsection {
 
         Ok((
             Self {
-                // NOTE: use `PS_SOLID` as `PS_COSMETIC`.
                 end_cap: Self::end_cap(style_u16),
                 line_join: Self::line_join(style_u16),
                 style: Self::style(style_u16),
+                // NOTE: use `PS_SOLID` as `PS_COSMETIC`.
                 typ: crate::parser::PenStyle::PS_SOLID,
             },
             consumed_bytes,
         ))
     }
+}
 
+impl PenStyleSubsection {
     fn end_cap(v: u16) -> crate::parser::PenStyle {
         const MASK: u16 = 0x0F00;
 
-        for s in crate::parser::PenStyle::end_cap() {
-            if v & MASK == s as u16 {
-                return s;
-            }
-        }
+        Self::find(
+            v & MASK,
+            crate::parser::PenStyle::end_cap(),
+            crate::parser::PenStyle::PS_ENDCAP_FLAT,
+        )
+    }
 
-        crate::parser::PenStyle::PS_ENDCAP_FLAT
+    /// Returns the candidate with the value `v`, or `default`.
+    fn find(
+        v: u16,
+        candidates: BTreeSet<crate::parser::PenStyle>,
+        default: crate::parser::PenStyle,
+    ) -> crate::parser::PenStyle {
+        candidates.into_iter().find(|s| v == *s as u16).unwrap_or(default)
     }
 
     pub fn line_join(v: u16) -> crate::parser::PenStyle {
         const MASK: u16 = 0xF000;
 
-        for s in crate::parser::PenStyle::line_join() {
-            if v & MASK == s as u16 {
-                return s;
-            }
-        }
-
-        crate::parser::PenStyle::PS_JOIN_MITER
+        Self::find(
+            v & MASK,
+            crate::parser::PenStyle::line_join(),
+            crate::parser::PenStyle::PS_JOIN_MITER,
+        )
     }
 
     pub fn style(v: u16) -> crate::parser::PenStyle {
         const MASK: u16 = 0x000F;
 
-        for s in crate::parser::PenStyle::style() {
-            if v & MASK == s as u16 {
-                return s;
-            }
-        }
-
-        crate::parser::PenStyle::PS_SOLID
+        Self::find(
+            v & MASK,
+            crate::parser::PenStyle::style(),
+            crate::parser::PenStyle::PS_SOLID,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::imports::*;
 
     /// Builds a 10-byte Pen payload (2 bytes style + 4 bytes PointS +
     /// 4 bytes ColorRef).
@@ -145,6 +151,49 @@ mod tests {
         let data = [0x00_u8, 0x00];
         let mut reader = &data[..];
         assert!(Pen::parse(&mut reader).is_err());
+    }
+
+    #[test]
+    fn pen_style_subsection_decodes_each_part() {
+        for (value, end_cap, line_join, style) in [
+            (
+                0x0000,
+                // Stands for round caps and round joins
+                crate::parser::PenStyle::PS_SOLID,
+                crate::parser::PenStyle::PS_SOLID,
+                crate::parser::PenStyle::PS_SOLID,
+            ),
+            (
+                0x1102,
+                crate::parser::PenStyle::PS_ENDCAP_SQUARE,
+                crate::parser::PenStyle::PS_JOIN_BEVEL,
+                crate::parser::PenStyle::PS_DOT,
+            ),
+            (
+                0x2205,
+                crate::parser::PenStyle::PS_ENDCAP_FLAT,
+                crate::parser::PenStyle::PS_JOIN_MITER,
+                crate::parser::PenStyle::PS_NULL,
+            ),
+            // Unknown values
+            (
+                0x3F0F,
+                crate::parser::PenStyle::PS_ENDCAP_FLAT,
+                crate::parser::PenStyle::PS_JOIN_MITER,
+                crate::parser::PenStyle::PS_SOLID,
+            ),
+        ] {
+            let data = u16::to_le_bytes(value);
+            let (actual, _) =
+                PenStyleSubsection::parse(&mut &data[..]).unwrap();
+
+            assert_eq!(actual.end_cap as u16, end_cap as u16, "{value:#06X}");
+            assert_eq!(
+                actual.line_join as u16, line_join as u16,
+                "{value:#06X}",
+            );
+            assert_eq!(actual.style as u16, style as u16, "{value:#06X}");
+        }
     }
 
     /// Verifies the bitmask routing for the dash style sub-field.

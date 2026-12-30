@@ -18,11 +18,10 @@ pub struct PolyPolygon {
 
 impl PolyPolygon {
     /// Upper bound for the total number of points a single PolyPolygon may
-    /// contain. Derived from the parser-wide record size limit (64 MiB)
-    /// divided by the size of `PointS` (4 bytes), so that a crafted input
-    /// cannot trigger an oversized `Vec::with_capacity` allocation that
-    /// ignores the actual payload size.
-    const MAX_TOTAL_POINTS: u32 = 16 * 1024 * 1024;
+    /// contain, which is what fits into the largest record.
+    const MAX_TOTAL_POINTS: u32 = crate::parser::RecordSize::MAX_RECORD_WORDS
+        * size_of::<u16>() as u32
+        / size_of::<crate::parser::PointS>() as u32;
 
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
@@ -34,6 +33,10 @@ impl PolyPolygon {
     ) -> Result<(Self, usize), crate::parser::ParseError> {
         use crate::parser::records::{read_field, read_with};
 
+        // The number of points comes from the file and can claim megabytes
+        // that never follow, so only this many are reserved before reading.
+        const MAX_INITIAL_CAPACITY: usize = 16 * 1024;
+
         let mut consumed_bytes: usize = 0;
         let number_of_polygons = read_field(buf, &mut consumed_bytes)?;
         let mut number_of_points: u32 = 0;
@@ -43,14 +46,8 @@ impl PolyPolygon {
         for _ in 0..number_of_polygons {
             let v = read_field(buf, &mut consumed_bytes)?;
 
-            // Use checked_add to keep the safety invariant explicit even
-            // though u16::MAX * u16::MAX fits in u32; the bound check below
-            // is the real guard against memory exhaustion.
-            number_of_points = number_of_points
-                .checked_add(u32::from(v))
-                .ok_or(crate::parser::ParseError::UnexpectedPattern {
-                    cause: "sum of points per polygon overflowed u32".into(),
-                })?;
+            // Cannot overflow, because u16::MAX * u16::MAX fits in u32.
+            number_of_points += u32::from(v);
             a_points_per_polygon.push(v);
         }
 
@@ -60,7 +57,9 @@ impl PolyPolygon {
             Self::MAX_TOTAL_POINTS,
         )?;
 
-        let mut a_points = Vec::with_capacity(number_of_points as usize);
+        let mut a_points = Vec::with_capacity(
+            (number_of_points as usize).min(MAX_INITIAL_CAPACITY),
+        );
 
         for _ in 0..number_of_points {
             let v = read_with(
@@ -100,18 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_large_point_count_no_overflow() {
-        let mut data = Vec::new();
-        data.extend_from_slice(&3_u16.to_le_bytes());
-        data.extend_from_slice(&30000_u16.to_le_bytes());
-        data.extend_from_slice(&30000_u16.to_le_bytes());
-        data.extend_from_slice(&30000_u16.to_le_bytes());
-        let mut reader = &data[..];
-        // Should fail with read error (not panic from overflow).
-        assert!(PolyPolygon::parse(&mut reader).is_err());
-    }
-
-    #[test]
     fn parse_total_point_count_exceeds_max_is_rejected_before_alloc() {
         // Construct a polygon set whose total point count exceeds
         // PolyPolygon::MAX_TOTAL_POINTS, and verify the parser rejects it
@@ -134,25 +121,17 @@ mod tests {
     }
 
     #[test]
-    fn parse_truncated_polygons_array_fails() {
-        // NumberOfPolygons = 3 but only 1 entry follows.
-        let mut data = Vec::new();
-        data.extend_from_slice(&3_u16.to_le_bytes());
-        data.extend_from_slice(&3_u16.to_le_bytes());
-        let mut reader = &data[..];
-        assert!(PolyPolygon::parse(&mut reader).is_err());
-    }
+    fn parse_fails_if_data_is_missing() {
+        for (desc, data) in [
+            // The sum exceeds a u16.
+            ("no points", &[3_u16, 30000, 30000, 30000][..]),
+            ("2 polygons without a number of points", &[3, 3]),
+            ("2 of 5 points", &[1, 5, 0, 0, 10, 10]),
+        ] {
+            let data: Vec<u8> =
+                data.iter().flat_map(|v| v.to_le_bytes()).collect();
 
-    #[test]
-    fn parse_truncated_points_array_fails() {
-        // 1 polygon with 5 points, but only 2 PointS structures follow.
-        let mut data = Vec::new();
-        data.extend_from_slice(&1_u16.to_le_bytes());
-        data.extend_from_slice(&5_u16.to_le_bytes());
-        for v in [0_i16, 0, 10, 10] {
-            data.extend_from_slice(&v.to_le_bytes());
+            assert!(PolyPolygon::parse(&mut &data[..]).is_err(), "{desc}");
         }
-        let mut reader = &data[..];
-        assert!(PolyPolygon::parse(&mut reader).is_err());
     }
 }

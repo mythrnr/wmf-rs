@@ -32,14 +32,12 @@ impl META_POLYPOLYGON {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_POLYPOLYGON,
         )?;
 
-        let poly_polygon = read_with(
+        let poly_polygon = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::PolyPolygon::parse,
@@ -54,11 +52,11 @@ impl META_POLYPOLYGON {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{imports::*, parser::records::test_helpers::*};
+    use crate::parser::records::test_helpers::*;
 
     #[test]
     fn parse_ok() {
-        let mut payload = Vec::new();
+        let mut payload = crate::imports::Vec::new();
         payload.extend_from_slice(&1_u16.to_le_bytes());
         payload.extend_from_slice(&3_u16.to_le_bytes());
         for (x, y) in [(0_i16, 0_i16), (100, 0), (50, 100)] {

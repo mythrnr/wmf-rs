@@ -39,7 +39,7 @@ pub struct Font {
     /// the font in the range 0 through 1000. For example, 400 is normal and
     /// 700 is bold. If this value is 0x0000, a default weight SHOULD be used.
     pub weight: i16,
-    /// Italic (1 byte): A 8-bit Boolean value that specifies the italic
+    /// Italic (1 byte): An 8-bit Boolean value that specifies the italic
     /// attribute of the font.
     pub italic: bool,
     /// Underline (1 byte): An 8-bit Boolean value that specifies the underline
@@ -102,6 +102,9 @@ pub struct Font {
 }
 
 impl Font {
+    /// The largest size of the Facename field in bytes.
+    pub(crate) const FACENAME_SIZE: usize = 32;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
@@ -118,12 +121,9 @@ impl Font {
         let escapement = read_field(buf, &mut consumed_bytes)?;
         let orientation = read_field(buf, &mut consumed_bytes)?;
         let weight = read_field(buf, &mut consumed_bytes)?;
-        let italic_byte: u8 = read_field(buf, &mut consumed_bytes)?;
-        let italic = italic_byte == 0x01;
-        let underline_byte: u8 = read_field(buf, &mut consumed_bytes)?;
-        let underline = underline_byte == 0x01;
-        let strike_out_byte: u8 = read_field(buf, &mut consumed_bytes)?;
-        let strike_out = strike_out_byte == 0x01;
+        let italic = Self::read_bool(buf, &mut consumed_bytes)?;
+        let underline = Self::read_bool(buf, &mut consumed_bytes)?;
+        let strike_out = Self::read_bool(buf, &mut consumed_bytes)?;
         let charset = read_with(
             buf,
             &mut consumed_bytes,
@@ -150,12 +150,12 @@ impl Font {
             crate::parser::PitchAndFamily::parse,
         )?;
 
-        let (facename, facename_as_charset) = {
+        let (facename, mut fallback_facename) = {
             // The spec defines facename as a 32-byte field, but
             // real-world records may have fewer remaining bytes.
             // Read up to 32 bytes from the buffer. The fixed size
             // lets us keep this scratch on the stack.
-            let mut bytes = [0u8; 32];
+            let mut bytes = [0u8; Self::FACENAME_SIZE];
             let c = buf.read(&mut bytes).map_err(|err| {
                 crate::parser::ParseError::UnexpectedPattern {
                     cause: format!("{err:?}").into(),
@@ -163,41 +163,41 @@ impl Font {
             })?;
             consumed_bytes += c;
 
-            // Find the position of the first null byte (0)
             let len = bytes[..c].iter().position(|&b| b == 0).unwrap_or(c);
 
-            // Convert bytes to UTF-8 string from Latin-1
-            let as_latin1 = crate::parser::bytes_into_utf8(
-                &bytes[..len],
-                crate::parser::CharacterSet::ANSI_CHARSET,
-            )?;
+            let ansi_charset = crate::parser::CharacterSet::ANSI_CHARSET;
+            let facename =
+                crate::parser::bytes_into_utf8(&bytes[..len], ansi_charset)?;
 
-            // Convert bytes to UTF-8 string from specified charset
-            let as_charset =
-                crate::parser::bytes_into_utf8(&bytes[..len], charset)?;
+            let mut fallback_facename = Vec::new();
 
-            (as_latin1, as_charset)
+            // Some other character sets are decoded like ANSI_CHARSET.
+            if <&encoding_rs::Encoding>::from(charset)
+                != <&encoding_rs::Encoding>::from(ansi_charset)
+            {
+                let facename_as_charset =
+                    crate::parser::bytes_into_utf8(&bytes[..len], charset)?;
+
+                if facename != facename_as_charset {
+                    fallback_facename.push(facename_as_charset);
+                }
+            }
+
+            (facename, fallback_facename)
         };
-
-        let mut fallback_facename = Vec::new();
-
-        if facename != facename_as_charset {
-            fallback_facename.push(facename_as_charset);
-        }
 
         // If the facename refers to "Symbol" (case-insensitive),
         // promote the charset to SYMBOL_CHARSET. `contains_symbol`
         // walks the string once with ASCII case folding so we avoid
         // the per-call `to_ascii_lowercase` allocation that would
         // otherwise trigger for every CREATEFONTINDIRECT record.
-        let charset = if contains_symbol(&facename)
-            || fallback_facename.iter().any(|f| contains_symbol(f))
+        let charset = if Self::contains_symbol(&facename)
+            || fallback_facename.iter().any(|f| Self::contains_symbol(f))
         {
-            const SYMBOL: &str = "Symbol";
-            if facename != SYMBOL
-                && !fallback_facename.iter().any(|f| f == SYMBOL)
+            if facename != Self::SYMBOL
+                && !fallback_facename.iter().any(|f| f == Self::SYMBOL)
             {
-                fallback_facename.push(SYMBOL.into());
+                fallback_facename.push(Self::SYMBOL.into());
             }
 
             crate::parser::CharacterSet::SYMBOL_CHARSET
@@ -228,16 +228,30 @@ impl Font {
     }
 }
 
-/// Returns true when `s` contains the substring "symbol" under
-/// ASCII case folding, without allocating an intermediate
-/// lowercased copy.
-fn contains_symbol(s: &str) -> bool {
-    const NEEDLE: &[u8] = b"symbol";
-    let bytes = s.as_bytes();
-    if bytes.len() < NEEDLE.len() {
-        return false;
+impl Font {
+    const SYMBOL: &str = "Symbol";
+
+    /// Returns true when `s` contains the substring "symbol" under
+    /// ASCII case folding, without allocating an intermediate
+    /// lowercased copy.
+    fn contains_symbol(s: &str) -> bool {
+        let bytes = s.as_bytes();
+        let needle = Self::SYMBOL.as_bytes();
+        if bytes.len() < needle.len() {
+            return false;
+        }
+        bytes.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
     }
-    bytes.windows(NEEDLE.len()).any(|w| w.eq_ignore_ascii_case(NEEDLE))
+
+    /// Reads an 8-bit Boolean value, which only 0x01 sets.
+    fn read_bool<R: crate::Read>(
+        buf: &mut R,
+        consumed_bytes: &mut usize,
+    ) -> Result<bool, crate::parser::ParseError> {
+        let v: u8 = crate::parser::records::read_field(buf, consumed_bytes)?;
+
+        Ok(v == 0x01)
+    }
 }
 
 #[cfg(test)]
@@ -292,5 +306,43 @@ mod tests {
             font.charset,
             crate::parser::CharacterSet::SYMBOL_CHARSET,
         ));
+    }
+
+    /// The facename is read as ANSI_CHARSET, and what the charset of the font
+    /// makes of it is a fallback if that differs.
+    #[test]
+    fn fallback_facename_depends_on_charset() {
+        use crate::parser::CharacterSet;
+
+        for (charset, bytes, expected) in [
+            (CharacterSet::ANSI_CHARSET, &b"\xE1"[..], Some(("á", &[][..]))),
+            (CharacterSet::DEFAULT_CHARSET, b"\xE1", Some(("á", &[]))),
+            (CharacterSet::MAC_CHARSET, b"\xE1", Some(("á", &[]))),
+            (CharacterSet::GREEK_CHARSET, b"\xE1", Some(("á", &["α"]))),
+            (CharacterSet::GREEK_CHARSET, b"Arial", Some(("Arial", &[]))),
+            (CharacterSet::SYMBOL_CHARSET, b"a", Some(("a", &["α"]))),
+            (
+                CharacterSet::SHIFTJIS_CHARSET,
+                b"\x82\xA0",
+                Some(("‚\u{A0}", &["あ"])),
+            ),
+            // The first half of a character of two bytes
+            (CharacterSet::SHIFTJIS_CHARSET, b"\x82", None),
+        ] {
+            let mut data = build_font(bytes);
+            data[13] = charset as u8;
+
+            let actual = Font::parse(&mut &data[..])
+                .ok()
+                .map(|(font, _)| (font.facename, font.fallback_facename));
+            let expected = expected.map(|(facename, fallback)| {
+                (
+                    facename.to_owned(),
+                    fallback.iter().map(|&v| v.to_owned()).collect::<Vec<_>>(),
+                )
+            });
+
+            assert_eq!(actual, expected, "{charset:?} {bytes:?}");
+        }
     }
 }

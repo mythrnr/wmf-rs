@@ -1,20 +1,17 @@
-use wmf_core::{
-    converter::{Player, SVGPlayer},
-    parser::{META_CHORD, META_SETWINDOWEXT},
-};
-
 #[test]
-fn meta_chord_svg_table_test() {
+fn chord_is_closed_through_the_center() {
+    use wmf_core::converter::Player;
+
     struct TestCase {
         desc: &'static str,
-        record: META_CHORD,
+        record: wmf_core::parser::META_CHORD,
         expected_svg: &'static str,
     }
 
     let cases = [
         TestCase {
             desc: "Standard horizontal ellipse chord",
-            record: META_CHORD {
+            record: wmf_core::parser::META_CHORD {
                 record_size: wmf_core::parser::RecordSize::from_raw(0),
                 record_function: 0,
                 y_radial2: 80,
@@ -30,7 +27,7 @@ fn meta_chord_svg_table_test() {
         },
         TestCase {
             desc: "Vertical ellipse chord",
-            record: META_CHORD {
+            record: wmf_core::parser::META_CHORD {
                 record_size: wmf_core::parser::RecordSize::from_raw(0),
                 record_function: 0,
                 y_radial2: 120,
@@ -46,7 +43,7 @@ fn meta_chord_svg_table_test() {
         },
         TestCase {
             desc: "Skip when rx/ry is zero",
-            record: META_CHORD {
+            record: wmf_core::parser::META_CHORD {
                 record_size: wmf_core::parser::RecordSize::from_raw(0),
                 record_function: 0,
                 y_radial2: 80,
@@ -62,17 +59,17 @@ fn meta_chord_svg_table_test() {
         },
     ];
 
-    for (i, case) in cases.iter().enumerate() {
-        let player = SVGPlayer::new();
+    for (i, case) in cases.into_iter().enumerate() {
+        let player = wmf_core::converter::SVGPlayer::new();
         let player = player
-            .set_window_ext(0, META_SETWINDOWEXT {
+            .set_window_ext(0, wmf_core::parser::META_SETWINDOWEXT {
                 record_size: wmf_core::parser::RecordSize::from_raw(0),
                 record_function: 0,
                 y: 1024,
                 x: 1024,
             })
             .expect("set_window_ext failed");
-        let result = player.chord(1, case.record.clone());
+        let result = player.chord(1, case.record);
 
         assert!(result.is_ok(), "case {i}: {}: Rendering failed", case.desc);
 

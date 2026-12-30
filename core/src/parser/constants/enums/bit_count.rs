@@ -15,7 +15,7 @@
 pub enum BitCount {
     /// The number of bits per pixel is undefined.
     ///
-    /// The image SHOULD be in either JPEG or PNG format.<4> Neither of these
+    /// The image SHOULD be in either JPEG or PNG format. Neither of these
     /// formats includes a color table, so this value specifies that no color
     /// table is present in the Colors field of the DIB Object. See \[JFIF\]
     /// and \[RFC2083\] for more information concerning JPEG and PNG

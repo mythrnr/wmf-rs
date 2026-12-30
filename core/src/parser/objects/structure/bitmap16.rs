@@ -33,20 +33,6 @@ pub struct Bitmap16 {
     pub bits: Vec<u8>,
 }
 
-impl core::fmt::Debug for Bitmap16 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Bitmap16")
-            .field("typ", &self.typ)
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field("width_bytes", &self.width_bytes)
-            .field("planes", &self.planes)
-            .field("bits_pixel", &self.bits_pixel)
-            .field("bits", &format!("[u8; {}]", self.bits.len()))
-            .finish()
-    }
-}
-
 impl Bitmap16 {
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
@@ -90,7 +76,7 @@ impl Bitmap16 {
         crate::parser::ParseError::expect_eq("planes", planes, 0x01_u8)?;
 
         let (bits_pixel, _) = {
-            let u16_bytes = u16::from(bits_pixel).to_le_bytes().to_vec();
+            let u16_bytes = u16::from(bits_pixel).to_le_bytes();
             let mut b = &u16_bytes[..];
 
             crate::parser::BitCount::parse(&mut b)?
@@ -109,7 +95,23 @@ impl Bitmap16 {
             consumed_bytes,
         ))
     }
+}
 
+impl core::fmt::Debug for Bitmap16 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Bitmap16")
+            .field("typ", &self.typ)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("width_bytes", &self.width_bytes)
+            .field("planes", &self.planes)
+            .field("bits_pixel", &self.bits_pixel)
+            .field("bits", &crate::parser::DebugSize(self.bits.len()))
+            .finish()
+    }
+}
+
+impl Bitmap16 {
     pub fn calc_length(&self) -> usize {
         // Widen to i32 to prevent overflow.
         // Spec: (((Width * BitsPixel + 15) >> 4) << 1) * Height
@@ -124,18 +126,22 @@ impl Bitmap16 {
     }
 }
 
+impl From<&Bitmap16> for crate::parser::BitmapInfoHeader {
+    fn from(v: &Bitmap16) -> Self {
+        Self::Core(crate::parser::BitmapInfoHeaderCore {
+            header_size: crate::parser::BitmapInfoHeaderCore::HEADER_SIZE,
+            width: v.width as u16,
+            height: v.height as u16,
+            planes: v.planes.into(),
+            bit_count: v.bits_pixel,
+        })
+    }
+}
+
 impl From<Bitmap16> for crate::parser::DeviceIndependentBitmap {
     fn from(v: Bitmap16) -> Self {
         Self {
-            dib_header_info: crate::parser::BitmapInfoHeader::Core(
-                crate::parser::BitmapInfoHeaderCore {
-                    header_size: 12,
-                    width: v.width as u16,
-                    height: v.height as u16,
-                    planes: v.planes.into(),
-                    bit_count: v.bits_pixel,
-                },
-            ),
+            dib_header_info: (&v).into(),
             colors: crate::parser::Colors::Null,
             bitmap_buffer: crate::parser::BitmapBuffer { a_data: v.bits },
         }

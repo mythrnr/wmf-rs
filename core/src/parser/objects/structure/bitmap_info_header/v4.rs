@@ -107,7 +107,7 @@ pub struct BitmapInfoHeaderV4 {
     /// endpoints and gamma values in this structure SHOULD be used to
     /// translate the color values before they are passed to the device.
     ///
-    /// See the LogColorSpace and LogColorSpace ObjectW objects for details
+    /// See the LogColorSpace and LogColorSpaceW Objects for details
     /// concerning a logical color space.
     pub color_space_type: crate::parser::LogicalColorSpace,
     /// Endpoints (36 bytes): A CIEXYZTriple Object that defines the CIE
@@ -137,12 +137,15 @@ pub struct BitmapInfoHeaderV4 {
 }
 
 impl BitmapInfoHeaderV4 {
+    /// The size of the header in bytes.
+    pub(crate) const HEADER_SIZE: u32 = 108;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
         err(level = tracing::Level::ERROR, Display),
     ))]
-    pub(super) fn parse<R: crate::Read>(
+    pub(crate) fn parse<R: crate::Read>(
         buf: &mut R,
         header_size: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
@@ -184,13 +187,7 @@ impl BitmapInfoHeaderV4 {
             color_important,
         } = header;
 
-        if matches!(
-            bit_count,
-            crate::parser::BitCount::BI_BITCOUNT_4
-                | crate::parser::BitCount::BI_BITCOUNT_6
-        ) && matches!(compression, crate::parser::Compression::BI_RGB)
-        {
-            // set default bit fields
+        if matches!(compression, crate::parser::Compression::BI_RGB) {
             match bit_count {
                 crate::parser::BitCount::BI_BITCOUNT_4 => {
                     red_mask = 0x00007C00;

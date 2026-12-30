@@ -37,19 +37,17 @@ impl META_HEADER {
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
-        fields(key = %format!("{key:#010X}")),
+        fields(key = %format_args!("{key:#010X}")),
         err(level = tracing::Level::ERROR, Display),
     ))]
-    pub(in crate::parser::records::control) fn parse<R: crate::Read>(
+    pub(crate) fn parse<R: crate::Read>(
         buf: &mut R,
         key: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
         use crate::parser::records::{read_field, read_with};
 
-        // The 4-byte `key` value passed in by the caller already accounts
-        // for the bytes read upstream; only the typ portion contributes to
-        // `consumed_bytes` (matching the previous behavior where the
-        // header_size byte count was discarded as it is not external).
+        // The caller has read `key`, which holds Type and HeaderSize. Only
+        // the bytes of Type are counted here.
         let bytes: [u8; 4] = key.to_le_bytes();
         let mut b = &bytes[..];
         let mut consumed_bytes: usize = 0;

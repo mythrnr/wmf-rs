@@ -1,5 +1,5 @@
 /// The META_DELETEOBJECT Record deletes an object, including the Bitmap16
-/// Object , Brush Object, DeviceIndependentBitmap Object, Font Object, Palette
+/// Object, Brush Object, DeviceIndependentBitmap Object, Font Object, Palette
 /// Object, Pen Object, and Region Object. After the object is deleted, its
 /// index in the WMF Object Table is no longer valid but is available to be
 /// reused.

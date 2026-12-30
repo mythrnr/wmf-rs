@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_DIBBITBLT Record specifies the transfer of a block of pixels in
 /// device-independent format according to a raster operation.
 ///
@@ -59,7 +57,7 @@ pub enum META_DIBBITBLT {
         /// Target (variable): A variable-sized DeviceIndependentBitmap Object
         /// that defines image content. This object MUST be specified, even if
         /// the raster operation does not require a source.
-        target: Box<crate::parser::DeviceIndependentBitmap>,
+        target: crate::imports::Box<crate::parser::DeviceIndependentBitmap>,
     },
     WithoutBitmap {
         /// RecordSize: A 32-bit unsigned integer that defines the number of
@@ -116,58 +114,30 @@ impl META_DIBBITBLT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
-
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_DIBBITBLT,
         )?;
 
-        let raster_operation = read_with(
+        let raster_operation = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::TernaryRasterOperation::parse,
         )?;
-        let y_src = read_field(buf, &mut record_size)?;
-        let x_src = read_field(buf, &mut record_size)?;
+        let y_src = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x_src = crate::parser::records::read_field(buf, &mut record_size)?;
 
-        let bitmap_specified =
-            u32::from(record_size) != u32::from((record_function >> 8) + 3);
-        let reserved = if bitmap_specified {
-            [0; 2]
-        } else {
-            let (v, c) = crate::parser::read::<R, 2>(buf)?;
-            record_size.consume(c);
-            v
-        };
-        let height = read_field(buf, &mut record_size)?;
-        let width = read_field(buf, &mut record_size)?;
-        let y_dest = read_field(buf, &mut record_size)?;
-        let x_dest = read_field(buf, &mut record_size)?;
+        let reserved = super::read_reserved_without_bitmap(
+            buf,
+            &mut record_size,
+            record_function,
+        )?;
+        let height = crate::parser::records::read_field(buf, &mut record_size)?;
+        let width = crate::parser::records::read_field(buf, &mut record_size)?;
+        let y_dest = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x_dest = crate::parser::records::read_field(buf, &mut record_size)?;
 
-        let record = if bitmap_specified {
-            let target = read_with(buf, &mut record_size, |b| {
-                // The record has no ColorUsage field: its color table always
-                // contains RGB values.
-                crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
-                    b,
-                    crate::parser::ColorUsage::DIB_RGB_COLORS,
-                )
-            })?;
-
-            Self::WithBitmap {
-                record_size,
-                record_function,
-                raster_operation,
-                y_src,
-                x_src,
-                height,
-                width,
-                y_dest,
-                x_dest,
-                target: Box::new(target),
-            }
-        } else {
+        let record = if let Some(reserved) = reserved {
             Self::WithoutBitmap {
                 record_size,
                 record_function,
@@ -179,6 +149,25 @@ impl META_DIBBITBLT {
                 width,
                 y_dest,
                 x_dest,
+            }
+        } else {
+            let target = crate::parser::records::read_with(
+                buf,
+                &mut record_size,
+                super::parse_dib_without_color_usage,
+            )?;
+
+            Self::WithBitmap {
+                record_size,
+                record_function,
+                raster_operation,
+                y_src,
+                x_src,
+                height,
+                width,
+                y_dest,
+                x_dest,
+                target: crate::imports::Box::new(target),
             }
         };
 

@@ -35,14 +35,20 @@ impl Scan {
     ) -> Result<(Self, usize), crate::parser::ParseError> {
         use crate::parser::records::{read_field, read_with};
 
+        const COORDINATES_PER_LINE: u16 = 2;
+
         let mut consumed_bytes: usize = 0;
-        let count = read_field(buf, &mut consumed_bytes)?;
+        let count: u16 = read_field(buf, &mut consumed_bytes)?;
         let top = read_field(buf, &mut consumed_bytes)?;
         let bottom = read_field(buf, &mut consumed_bytes)?;
 
-        crate::parser::ParseError::expect_eq("count (parity)", count % 2, 0)?;
+        crate::parser::ParseError::expect_eq(
+            "count (parity)",
+            count % COORDINATES_PER_LINE,
+            0,
+        )?;
 
-        let line_count = count as usize / 2;
+        let line_count = usize::from(count / COORDINATES_PER_LINE);
         let mut scan_lines = Vec::with_capacity(line_count);
 
         for _ in 0..line_count {

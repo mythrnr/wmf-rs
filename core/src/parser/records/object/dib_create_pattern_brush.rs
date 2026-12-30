@@ -45,7 +45,7 @@ impl META_DIBCREATEPATTERNBRUSH {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::read_with;
+        use crate::parser::records::read_with;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -54,42 +54,101 @@ impl META_DIBCREATEPATTERNBRUSH {
 
         let mut style =
             read_with(buf, &mut record_size, crate::parser::BrushStyle::parse)?;
-        let mut color_usage =
-            read_with(buf, &mut record_size, crate::parser::ColorUsage::parse)?;
+        let color_usage = Self::effective_color_usage(
+            style,
+            read_with(buf, &mut record_size, crate::parser::ColorUsage::parse)?,
+        );
 
-        if matches!(style, crate::parser::BrushStyle::BS_PATTERN) {
-            color_usage = crate::parser::ColorUsage::DIB_RGB_COLORS;
-        } else {
+        if !matches!(style, crate::parser::BrushStyle::BS_PATTERN) {
             style = crate::parser::BrushStyle::BS_DIBPATTERNPT;
         }
 
-        let target = {
-            let (t, c) =
-                crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
-                    buf,
-                    color_usage,
-                )?;
-            record_size.consume(c);
-            t
-        };
+        let target = read_with(buf, &mut record_size, |b| {
+            crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
+                b,
+                color_usage,
+            )
+        })?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
         Ok(Self { record_size, record_function, style, color_usage, target })
     }
+}
 
+impl META_DIBCREATEPATTERNBRUSH {
     pub fn create_brush(&self) -> crate::parser::Brush {
-        match self.style {
+        crate::parser::Brush::DIBPatternPT {
+            color_usage: Self::effective_color_usage(
+                self.style,
+                self.color_usage,
+            ),
+            brush_hatch: self.target.clone(),
+        }
+    }
+
+    /// Returns how the colors are used, which the ColorUsage field does not
+    /// decide for BS_PATTERN.
+    fn effective_color_usage(
+        style: crate::parser::BrushStyle,
+        color_usage: crate::parser::ColorUsage,
+    ) -> crate::parser::ColorUsage {
+        match style {
             crate::parser::BrushStyle::BS_PATTERN => {
-                crate::parser::Brush::DIBPatternPT {
-                    color_usage: crate::parser::ColorUsage::DIB_RGB_COLORS,
-                    brush_hatch: self.target.clone(),
-                }
+                crate::parser::ColorUsage::DIB_RGB_COLORS
             }
-            _ => crate::parser::Brush::DIBPatternPT {
-                color_usage: self.color_usage,
-                brush_hatch: self.target.clone(),
-            },
+            _ => color_usage,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::{
+        Brush, BrushStyle, ColorUsage, RecordType,
+        records::test_helpers::{build_record, parse_record_header},
+    };
+
+    #[test]
+    fn color_usage_depends_on_style() {
+        use BrushStyle::{BS_DIBPATTERNPT, BS_HATCHED, BS_PATTERN};
+        use ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
+
+        for (style, usage, expected_style, expected_usage) in [
+            (BS_PATTERN, DIB_PAL_COLORS, BS_PATTERN, DIB_RGB_COLORS),
+            (BS_PATTERN, DIB_RGB_COLORS, BS_PATTERN, DIB_RGB_COLORS),
+            (BS_DIBPATTERNPT, DIB_PAL_COLORS, BS_DIBPATTERNPT, DIB_PAL_COLORS),
+            (BS_HATCHED, DIB_RGB_COLORS, BS_DIBPATTERNPT, DIB_RGB_COLORS),
+        ] {
+            let mut payload = crate::imports::Vec::new();
+            payload.extend((style as u16).to_le_bytes());
+            payload.extend((usage as u16).to_le_bytes());
+            // A bitmap of 1 x 1 pixels with 24 bits
+            for value in [12_u16, 0, 1, 1, 1, 24, 0, 0] {
+                payload.extend(value.to_le_bytes());
+            }
+
+            let data = build_record(
+                3 + payload.len() as u32 / 2,
+                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let mut record =
+                META_DIBCREATEPATTERNBRUSH::parse(&mut reader, rs, rf).unwrap();
+
+            assert_eq!(record.style as u16, expected_style as u16);
+            assert_eq!(record.color_usage as u16, expected_usage as u16);
+
+            // The fields are public, so they can disagree.
+            record.color_usage = usage;
+            let Brush::DIBPatternPT { color_usage, .. } = record.create_brush()
+            else {
+                panic!("unexpected brush");
+            };
+
+            assert_eq!(color_usage as u16, expected_usage as u16);
         }
     }
 }

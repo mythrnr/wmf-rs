@@ -1,28 +1,41 @@
 mod bitmap;
-mod graphics_object;
-mod log_limit;
 mod player;
 
 pub use self::{bitmap::Bitmap, player::*};
-use self::{graphics_object::*, log_limit::LogLimit};
-use crate::{imports::*, parser::*};
+use crate::{
+    imports::*,
+    parser::{
+        META_ARC, META_BITBLT, META_CHORD, META_CREATEBRUSHINDIRECT,
+        META_DIBCREATEPATTERNBRUSH, META_ELLIPSE, META_EOF, META_LINETO,
+        META_MOVETO, META_PATBLT, META_PIE, META_POLYGON, META_SAVEDC,
+        META_SETROP2, META_SETTEXTJUSTIFICATION, META_TEXTOUT, RecordType,
+    },
+};
+
+#[cfg(feature = "svg")]
+mod graphics_object;
+
+#[cfg(feature = "svg")]
+mod log_limit;
 
 #[cfg(feature = "svg")]
 mod svg;
 
+#[cfg(feature = "svg")]
+use self::graphics_object::*;
 #[cfg(feature = "svg")]
 pub use self::svg::*;
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
 pub enum ConvertError {
     #[snafu(display("parse error: {source}"))]
-    ParseError { source: ParseError },
+    ParseError { source: crate::parser::ParseError },
     #[snafu(display("play error: {source}"))]
     PlayError { source: crate::converter::PlayError },
 }
 
-impl From<ParseError> for ConvertError {
-    fn from(source: ParseError) -> Self {
+impl From<crate::parser::ParseError> for ConvertError {
+    fn from(source: crate::parser::ParseError) -> Self {
         Self::ParseError { source }
     }
 }
@@ -55,6 +68,41 @@ where
     WMFConverter::new(buffer, player).run()
 }
 
+/// Ends where the record ends.
+///
+/// The parsers compare what they have read with the size of the record only
+/// after they have read it. Counts inside a record can claim gigabytes, which
+/// a reader over a stream might deliver.
+struct RecordReader<'a, R> {
+    buf: &'a mut R,
+    remaining_bytes: usize,
+}
+
+impl<'a, R> RecordReader<'a, R> {
+    /// Provides what is left of the record of `record_size`.
+    fn new(buf: &'a mut R, record_size: crate::parser::RecordSize) -> Self {
+        Self { buf, remaining_bytes: record_size.remaining_bytes() }
+    }
+}
+
+impl<R: crate::Read> embedded_io::ErrorType for RecordReader<'_, R> {
+    type Error = R::Error;
+}
+
+impl<R: crate::Read> crate::Read for RecordReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        let len = buf.len().min(self.remaining_bytes);
+        if len == 0 {
+            return Ok(0);
+        }
+
+        let read = self.buf.read(&mut buf[..len])?;
+        self.remaining_bytes = self.remaining_bytes.saturating_sub(read);
+
+        Ok(read)
+    }
+}
+
 pub struct WMFConverter<B, P> {
     buffer: B,
     player: P,
@@ -85,7 +133,7 @@ where
         let Self { mut buffer, mut player } = self;
         let buf = &mut buffer;
 
-        let (header, _) = MetafileHeader::parse(buf)?;
+        let (header, _) = crate::parser::MetafileHeader::parse(buf)?;
         let mut malformed_escapes = 0;
         let mut record_number = 0;
 
@@ -95,15 +143,7 @@ where
         loop {
             record_number += 1;
 
-            let mut record_size = RecordSize::parse(buf)?;
-            if record_size.byte_count() == 0 {
-                return Err(ConvertError::ParseError {
-                    source: ParseError::UnexpectedPattern {
-                        cause: "record size is zero".into(),
-                    },
-                });
-            }
-
+            let mut record_size = crate::parser::RecordSize::parse(buf)?;
             let record_function: u16 =
                 crate::parser::read_field(buf, &mut record_size)?;
 
@@ -115,7 +155,7 @@ where
                 );
 
                 return Err(ConvertError::ParseError {
-                    source: ParseError::UnexpectedEnumValue {
+                    source: crate::parser::ParseError::UnexpectedEnumValue {
                         cause: format!(
                             "record_function `{record_function:#06X}` is not \
                              match any RecordType"
@@ -128,7 +168,6 @@ where
             let buf = &mut RecordReader::new(buf, record_size);
 
             match record_type {
-                // bitmap record
                 RecordType::META_BITBLT => {
                     let record =
                         META_BITBLT::parse(buf, record_size, record_function)?;
@@ -137,7 +176,7 @@ where
                     player = player.bit_blt(record_number, record)?;
                 }
                 RecordType::META_DIBBITBLT => {
-                    let record = META_DIBBITBLT::parse(
+                    let record = crate::parser::META_DIBBITBLT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -150,7 +189,7 @@ where
                     )?;
                 }
                 RecordType::META_DIBSTRETCHBLT => {
-                    let record = META_DIBSTRETCHBLT::parse(
+                    let record = crate::parser::META_DIBSTRETCHBLT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -163,7 +202,7 @@ where
                     )?;
                 }
                 RecordType::META_SETDIBTODEV => {
-                    let record = META_SETDIBTODEV::parse(
+                    let record = crate::parser::META_SETDIBTODEV::parse(
                         buf,
                         record_size,
                         record_function,
@@ -176,7 +215,7 @@ where
                     )?;
                 }
                 RecordType::META_STRETCHBLT => {
-                    let record = META_STRETCHBLT::parse(
+                    let record = crate::parser::META_STRETCHBLT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -186,7 +225,7 @@ where
                     player = player.stretch_blt(record_number, record)?;
                 }
                 RecordType::META_STRETCHDIB => {
-                    let record = META_STRETCHDIB::parse(
+                    let record = crate::parser::META_STRETCHDIB::parse(
                         buf,
                         record_size,
                         record_function,
@@ -198,7 +237,6 @@ where
                         record,
                     )?;
                 }
-                // control record
                 RecordType::META_EOF => {
                     let record =
                         META_EOF::parse(buf, record_size, record_function)?;
@@ -207,7 +245,6 @@ where
                     player = player.eof(record_number, record)?;
                     break;
                 }
-                // drawing record
                 RecordType::META_ARC => {
                     let record =
                         META_ARC::parse(buf, record_size, record_function)?;
@@ -230,7 +267,7 @@ where
                     player = player.ellipse(record_number, record)?;
                 }
                 RecordType::META_EXTFLOODFILL => {
-                    let record = META_EXTFLOODFILL::parse(
+                    let record = crate::parser::META_EXTFLOODFILL::parse(
                         buf,
                         record_size,
                         record_function,
@@ -240,7 +277,7 @@ where
                     player = player.ext_flood_fill(record_number, record)?;
                 }
                 RecordType::META_EXTTEXTOUT => {
-                    let record = META_EXTTEXTOUT::parse(
+                    let record = crate::parser::META_EXTTEXTOUT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -250,7 +287,7 @@ where
                     player = player.ext_text_out(record_number, record)?;
                 }
                 RecordType::META_FILLREGION => {
-                    let record = META_FILLREGION::parse(
+                    let record = crate::parser::META_FILLREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -260,7 +297,7 @@ where
                     player = player.fill_region(record_number, record)?;
                 }
                 RecordType::META_FLOODFILL => {
-                    let record = META_FLOODFILL::parse(
+                    let record = crate::parser::META_FLOODFILL::parse(
                         buf,
                         record_size,
                         record_function,
@@ -270,7 +307,7 @@ where
                     player = player.flood_fill(record_number, record)?;
                 }
                 RecordType::META_FRAMEREGION => {
-                    let record = META_FRAMEREGION::parse(
+                    let record = crate::parser::META_FRAMEREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -280,7 +317,7 @@ where
                     player = player.frame_region(record_number, record)?;
                 }
                 RecordType::META_INVERTREGION => {
-                    let record = META_INVERTREGION::parse(
+                    let record = crate::parser::META_INVERTREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -297,7 +334,7 @@ where
                     player = player.line_to(record_number, record)?;
                 }
                 RecordType::META_PAINTREGION => {
-                    let record = META_PAINTREGION::parse(
+                    let record = crate::parser::META_PAINTREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -321,7 +358,7 @@ where
                     player = player.pie(record_number, record)?;
                 }
                 RecordType::META_POLYLINE => {
-                    let record = META_POLYLINE::parse(
+                    let record = crate::parser::META_POLYLINE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -338,7 +375,7 @@ where
                     player = player.polygon(record_number, record)?;
                 }
                 RecordType::META_POLYPOLYGON => {
-                    let record = META_POLYPOLYGON::parse(
+                    let record = crate::parser::META_POLYPOLYGON::parse(
                         buf,
                         record_size,
                         record_function,
@@ -348,7 +385,7 @@ where
                     player = player.poly_polygon(record_number, record)?;
                 }
                 RecordType::META_RECTANGLE => {
-                    let record = META_RECTANGLE::parse(
+                    let record = crate::parser::META_RECTANGLE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -358,7 +395,7 @@ where
                     player = player.rectangle(record_number, record)?;
                 }
                 RecordType::META_ROUNDRECT => {
-                    let record = META_ROUNDRECT::parse(
+                    let record = crate::parser::META_ROUNDRECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -368,7 +405,7 @@ where
                     player = player.round_rect(record_number, record)?;
                 }
                 RecordType::META_SETPIXEL => {
-                    let record = META_SETPIXEL::parse(
+                    let record = crate::parser::META_SETPIXEL::parse(
                         buf,
                         record_size,
                         record_function,
@@ -384,7 +421,6 @@ where
                     debug!(%record_number, ?record);
                     player = player.text_out(record_number, record)?;
                 }
-                // object record
                 RecordType::META_CREATEBRUSHINDIRECT => {
                     let record = META_CREATEBRUSHINDIRECT::parse(
                         buf,
@@ -397,7 +433,7 @@ where
                         player.create_brush_indirect(record_number, record)?;
                 }
                 RecordType::META_CREATEFONTINDIRECT => {
-                    let record = META_CREATEFONTINDIRECT::parse(
+                    let record = crate::parser::META_CREATEFONTINDIRECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -408,7 +444,7 @@ where
                         player.create_font_indirect(record_number, record)?;
                 }
                 RecordType::META_CREATEPALETTE => {
-                    let record = META_CREATEPALETTE::parse(
+                    let record = crate::parser::META_CREATEPALETTE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -418,7 +454,7 @@ where
                     player = player.create_palette(record_number, record)?;
                 }
                 RecordType::META_CREATEPATTERNBRUSH => {
-                    let record = META_CREATEPATTERNBRUSH::parse(
+                    let record = crate::parser::META_CREATEPATTERNBRUSH::parse(
                         buf,
                         record_size,
                         record_function,
@@ -429,7 +465,7 @@ where
                         player.create_pattern_brush(record_number, record)?;
                 }
                 RecordType::META_CREATEPENINDIRECT => {
-                    let record = META_CREATEPENINDIRECT::parse(
+                    let record = crate::parser::META_CREATEPENINDIRECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -440,7 +476,7 @@ where
                         player.create_pen_indirect(record_number, record)?;
                 }
                 RecordType::META_CREATEREGION => {
-                    let record = META_CREATEREGION::parse(
+                    let record = crate::parser::META_CREATEREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -450,7 +486,7 @@ where
                     player = player.create_region(record_number, record)?;
                 }
                 RecordType::META_DELETEOBJECT => {
-                    let record = META_DELETEOBJECT::parse(
+                    let record = crate::parser::META_DELETEOBJECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -474,7 +510,7 @@ where
                         )?;
                 }
                 RecordType::META_SELECTCLIPREGION => {
-                    let record = META_SELECTCLIPREGION::parse(
+                    let record = crate::parser::META_SELECTCLIPREGION::parse(
                         buf,
                         record_size,
                         record_function,
@@ -485,7 +521,7 @@ where
                         player.select_clip_region(record_number, record)?;
                 }
                 RecordType::META_SELECTOBJECT => {
-                    let record = META_SELECTOBJECT::parse(
+                    let record = crate::parser::META_SELECTOBJECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -495,7 +531,7 @@ where
                     player = player.select_object(record_number, record)?;
                 }
                 RecordType::META_SELECTPALETTE => {
-                    let record = META_SELECTPALETTE::parse(
+                    let record = crate::parser::META_SELECTPALETTE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -504,9 +540,8 @@ where
                     debug!(%record_number, ?record);
                     player = player.select_palette(record_number, record)?;
                 }
-                // state record
                 RecordType::META_ANIMATEPALETTE => {
-                    let record = META_ANIMATEPALETTE::parse(
+                    let record = crate::parser::META_ANIMATEPALETTE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -516,7 +551,7 @@ where
                     player = player.animate_palette(record_number, record)?;
                 }
                 RecordType::META_EXCLUDECLIPRECT => {
-                    let record = META_EXCLUDECLIPRECT::parse(
+                    let record = crate::parser::META_EXCLUDECLIPRECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -526,7 +561,7 @@ where
                     player = player.exclude_clip_rect(record_number, record)?;
                 }
                 RecordType::META_INTERSECTCLIPRECT => {
-                    let record = META_INTERSECTCLIPRECT::parse(
+                    let record = crate::parser::META_INTERSECTCLIPRECT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -544,7 +579,7 @@ where
                     player = player.move_to(record_number, record)?;
                 }
                 RecordType::META_OFFSETCLIPRGN => {
-                    let record = META_OFFSETCLIPRGN::parse(
+                    let record = crate::parser::META_OFFSETCLIPRGN::parse(
                         buf,
                         record_size,
                         record_function,
@@ -555,7 +590,7 @@ where
                         player.offset_clip_region(record_number, record)?;
                 }
                 RecordType::META_OFFSETVIEWPORTORG => {
-                    let record = META_OFFSETVIEWPORTORG::parse(
+                    let record = crate::parser::META_OFFSETVIEWPORTORG::parse(
                         buf,
                         record_size,
                         record_function,
@@ -566,7 +601,7 @@ where
                         player.offset_viewport_origin(record_number, record)?;
                 }
                 RecordType::META_OFFSETWINDOWORG => {
-                    let record = META_OFFSETWINDOWORG::parse(
+                    let record = crate::parser::META_OFFSETWINDOWORG::parse(
                         buf,
                         record_size,
                         record_function,
@@ -577,7 +612,7 @@ where
                         player.offset_window_origin(record_number, record)?;
                 }
                 RecordType::META_REALIZEPALETTE => {
-                    let record = META_REALIZEPALETTE::parse(
+                    let record = crate::parser::META_REALIZEPALETTE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -587,7 +622,7 @@ where
                     player = player.realize_palette(record_number, record)?;
                 }
                 RecordType::META_RESIZEPALETTE => {
-                    let record = META_RESIZEPALETTE::parse(
+                    let record = crate::parser::META_RESIZEPALETTE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -597,7 +632,7 @@ where
                     player = player.resize_palette(record_number, record)?;
                 }
                 RecordType::META_RESTOREDC => {
-                    let record = META_RESTOREDC::parse(
+                    let record = crate::parser::META_RESTOREDC::parse(
                         buf,
                         record_size,
                         record_function,
@@ -616,7 +651,7 @@ where
                         player.save_device_context(record_number, record)?;
                 }
                 RecordType::META_SCALEVIEWPORTEXT => {
-                    let record = META_SCALEVIEWPORTEXT::parse(
+                    let record = crate::parser::META_SCALEVIEWPORTEXT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -627,7 +662,7 @@ where
                         player.scale_viewport_ext(record_number, record)?;
                 }
                 RecordType::META_SCALEWINDOWEXT => {
-                    let record = META_SCALEWINDOWEXT::parse(
+                    let record = crate::parser::META_SCALEWINDOWEXT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -637,7 +672,7 @@ where
                     player = player.scale_window_ext(record_number, record)?;
                 }
                 RecordType::META_SETBKCOLOR => {
-                    let record = META_SETBKCOLOR::parse(
+                    let record = crate::parser::META_SETBKCOLOR::parse(
                         buf,
                         record_size,
                         record_function,
@@ -647,7 +682,7 @@ where
                     player = player.set_bk_color(record_number, record)?;
                 }
                 RecordType::META_SETBKMODE => {
-                    let record = META_SETBKMODE::parse(
+                    let record = crate::parser::META_SETBKMODE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -657,7 +692,7 @@ where
                     player = player.set_bk_mode(record_number, record)?;
                 }
                 RecordType::META_SETLAYOUT => {
-                    let record = META_SETLAYOUT::parse(
+                    let record = crate::parser::META_SETLAYOUT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -667,7 +702,7 @@ where
                     player = player.set_layout(record_number, record)?;
                 }
                 RecordType::META_SETMAPMODE => {
-                    let record = META_SETMAPMODE::parse(
+                    let record = crate::parser::META_SETMAPMODE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -677,7 +712,7 @@ where
                     player = player.set_map_mode(record_number, record)?;
                 }
                 RecordType::META_SETMAPPERFLAGS => {
-                    let record = META_SETMAPPERFLAGS::parse(
+                    let record = crate::parser::META_SETMAPPERFLAGS::parse(
                         buf,
                         record_size,
                         record_function,
@@ -687,7 +722,7 @@ where
                     player = player.set_mapper_flags(record_number, record)?;
                 }
                 RecordType::META_SETPALENTRIES => {
-                    let record = META_SETPALENTRIES::parse(
+                    let record = crate::parser::META_SETPALENTRIES::parse(
                         buf,
                         record_size,
                         record_function,
@@ -697,7 +732,7 @@ where
                     player = player.set_pal_entries(record_number, record)?;
                 }
                 RecordType::META_SETPOLYFILLMODE => {
-                    let record = META_SETPOLYFILLMODE::parse(
+                    let record = crate::parser::META_SETPOLYFILLMODE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -707,7 +742,7 @@ where
                     player = player.set_polyfill_mode(record_number, record)?;
                 }
                 RecordType::META_SETRELABS => {
-                    let record = META_SETRELABS::parse(
+                    let record = crate::parser::META_SETRELABS::parse(
                         buf,
                         record_size,
                         record_function,
@@ -725,7 +760,7 @@ where
                         player.set_raster_operation(record_number, record)?;
                 }
                 RecordType::META_SETSTRETCHBLTMODE => {
-                    let record = META_SETSTRETCHBLTMODE::parse(
+                    let record = crate::parser::META_SETSTRETCHBLTMODE::parse(
                         buf,
                         record_size,
                         record_function,
@@ -736,7 +771,7 @@ where
                         player.set_stretch_blt_mode(record_number, record)?;
                 }
                 RecordType::META_SETTEXTALIGN => {
-                    let record = META_SETTEXTALIGN::parse(
+                    let record = crate::parser::META_SETTEXTALIGN::parse(
                         buf,
                         record_size,
                         record_function,
@@ -746,7 +781,7 @@ where
                     player = player.set_text_align(record_number, record)?;
                 }
                 RecordType::META_SETTEXTCHAREXTRA => {
-                    let record = META_SETTEXTCHAREXTRA::parse(
+                    let record = crate::parser::META_SETTEXTCHAREXTRA::parse(
                         buf,
                         record_size,
                         record_function,
@@ -757,7 +792,7 @@ where
                         player.set_text_char_extra(record_number, record)?;
                 }
                 RecordType::META_SETTEXTCOLOR => {
-                    let record = META_SETTEXTCOLOR::parse(
+                    let record = crate::parser::META_SETTEXTCOLOR::parse(
                         buf,
                         record_size,
                         record_function,
@@ -778,7 +813,7 @@ where
                         player.set_text_justification(record_number, record)?;
                 }
                 RecordType::META_SETVIEWPORTEXT => {
-                    let record = META_SETVIEWPORTEXT::parse(
+                    let record = crate::parser::META_SETVIEWPORTEXT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -788,7 +823,7 @@ where
                     player = player.set_viewport_ext(record_number, record)?;
                 }
                 RecordType::META_SETVIEWPORTORG => {
-                    let record = META_SETVIEWPORTORG::parse(
+                    let record = crate::parser::META_SETVIEWPORTORG::parse(
                         buf,
                         record_size,
                         record_function,
@@ -799,7 +834,7 @@ where
                         player.set_viewport_origin(record_number, record)?;
                 }
                 RecordType::META_SETWINDOWEXT => {
-                    let record = META_SETWINDOWEXT::parse(
+                    let record = crate::parser::META_SETWINDOWEXT::parse(
                         buf,
                         record_size,
                         record_function,
@@ -809,7 +844,7 @@ where
                     player = player.set_window_ext(record_number, record)?;
                 }
                 RecordType::META_SETWINDOWORG => {
-                    let record = META_SETWINDOWORG::parse(
+                    let record = crate::parser::META_SETWINDOWORG::parse(
                         buf,
                         record_size,
                         record_function,
@@ -818,20 +853,25 @@ where
                     debug!(%record_number, ?record);
                     player = player.set_window_origin(record_number, record)?;
                 }
-                // escape record
                 RecordType::META_ESCAPE => {
-                    let (buf, _) =
-                        read_variable(buf, record_size.remaining_bytes())
-                            .map_err(ParseError::from)?;
-
                     if malformed_escapes >= Self::MAX_MALFORMED_ESCAPES {
+                        crate::parser::consume_remaining_bytes(
+                            buf,
+                            record_size,
+                        )?;
                         continue;
                     }
+
+                    let (buf, _) = crate::parser::read_variable(
+                        buf,
+                        record_size.remaining_bytes(),
+                    )
+                    .map_err(crate::parser::ParseError::from)?;
 
                     // META_ESCAPE contains vendor-specific data that
                     // does not affect rendering. Parse failures are
                     // logged but intentionally not propagated.
-                    match META_ESCAPE::parse(
+                    match crate::parser::META_ESCAPE::parse(
                         &mut buf.as_slice(),
                         record_size,
                         record_function,

@@ -1,5 +1,3 @@
-use crate::imports::*;
-
 /// The META_EXTTEXTOUT Record outputs text by using the font, background color,
 /// and text color that are defined in the playback device context. Optionally,
 /// dimensions can be provided for clipping, opaquing, or both.
@@ -25,7 +23,7 @@ pub struct META_EXTTEXTOUT {
     /// fwOpts (2 bytes): A 16-bit unsigned integer that defines the use of the
     /// application-defined rectangle. This member can be a combination of one
     /// or more values in the ExtTextOutOptions Flags.
-    pub fw_opts: BTreeSet<crate::parser::ExtTextOutOptions>,
+    pub fw_opts: crate::imports::BTreeSet<crate::parser::ExtTextOutOptions>,
     /// Rectangle (8 bytes): An optional 8-byte Rect Object. When either
     /// ETO_CLIPPED, ETO_OPAQUE, or both are specified, the rectangle defines
     /// the dimensions, in logical coordinates, used for clipping, opaquing, or
@@ -42,14 +40,14 @@ pub struct META_EXTTEXTOUT {
     /// decoding is undefined. If a matching font is found that matches the
     /// charset specified in the font object, the string should be decoded with
     /// the codepages in the following table.
-    pub string: Vec<u8>,
+    pub string: crate::imports::Vec<u8>,
     /// Dx (variable): An optional array of 16-bit signed integers that
     /// indicate the distance between origins of adjacent character cells. For
     /// example, `Dx[i]` logical units separate the origins of character cell
     /// i
     /// and character cell i + 1. If this field is present, there MUST be the
     /// same number of values as there are characters in the string.
-    pub dx: Vec<i16>,
+    pub dx: crate::imports::Vec<i16>,
 }
 
 impl META_EXTTEXTOUT {
@@ -67,7 +65,11 @@ impl META_EXTTEXTOUT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_bytes_field, read_field, read_with};
+        use strum::IntoEnumIterator;
+
+        use crate::parser::records::{
+            discard_bytes, read_bytes_field, read_field, read_with,
+        };
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -80,17 +82,9 @@ impl META_EXTTEXTOUT {
 
         let fw_opts = {
             let value: u16 = read_field(buf, &mut record_size)?;
-            let mut fw_opts = BTreeSet::new();
+            let mut fw_opts = crate::imports::BTreeSet::new();
 
-            for v in [
-                crate::parser::ExtTextOutOptions::ETO_OPAQUE,
-                crate::parser::ExtTextOutOptions::ETO_CLIPPED,
-                crate::parser::ExtTextOutOptions::ETO_GLYPH_INDEX,
-                crate::parser::ExtTextOutOptions::ETO_RTLREADING,
-                crate::parser::ExtTextOutOptions::ETO_NUMERICSLOCAL,
-                crate::parser::ExtTextOutOptions::ETO_NUMERICSLATIN,
-                crate::parser::ExtTextOutOptions::ETO_PDY,
-            ] {
+            for v in crate::parser::ExtTextOutOptions::iter() {
                 if value & (v as u16) == v as u16 {
                     fw_opts.insert(v);
                 }
@@ -116,10 +110,8 @@ impl META_EXTTEXTOUT {
         let string =
             read_bytes_field(buf, &mut record_size, string_length as usize)?;
 
-        // ignore odd bytes
         if string_length % 2 != 0 {
-            let _ = crate::parser::read::<R, 1>(buf)?;
-            record_size.consume(1);
+            discard_bytes(buf, &mut record_size, 1)?;
         }
 
         let mut dx = vec![];
@@ -156,7 +148,9 @@ impl META_EXTTEXTOUT {
             dx,
         })
     }
+}
 
+impl META_EXTTEXTOUT {
     /// Converts the string to UTF-8 using the specified character set.
     ///
     /// # Arguments
@@ -169,7 +163,7 @@ impl META_EXTTEXTOUT {
     pub fn into_utf8(
         &self,
         charset: crate::parser::CharacterSet,
-    ) -> Result<String, crate::parser::ParseError> {
+    ) -> Result<crate::imports::String, crate::parser::ParseError> {
         crate::parser::bytes_into_utf8(&self.string, charset)
     }
 }
@@ -181,7 +175,7 @@ mod tests {
 
     #[test]
     fn parse_negative_string_length() {
-        let mut payload = Vec::new();
+        let mut payload = crate::imports::Vec::new();
         payload.extend_from_slice(&50_i16.to_le_bytes());
         payload.extend_from_slice(&100_i16.to_le_bytes());
         payload.extend_from_slice(&(-1_i16).to_le_bytes());
@@ -196,82 +190,85 @@ mod tests {
     }
 
     #[test]
-    fn parse_without_rect_without_dx() {
-        let text = b"AB";
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&50_i16.to_le_bytes());
-        payload.extend_from_slice(&100_i16.to_le_bytes());
-        payload.extend_from_slice(&2_i16.to_le_bytes());
-        payload.extend_from_slice(&0_u16.to_le_bytes());
-        payload.extend_from_slice(text);
-        let data = build_record(
-            8,
-            crate::parser::RecordType::META_EXTTEXTOUT as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_EXTTEXTOUT::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.x, 100);
-        assert_eq!(record.y, 50);
-        assert_eq!(record.string_length, 2);
-        assert!(record.rectangle.is_none());
-        assert!(record.dx.is_empty());
+    fn parse_optional_fields() {
+        const ETO_CLIPPED: u16 = 0x0004;
+
+        for (words, fw_opts, rectangle, string, dx) in [
+            (8, 0, &[][..], &b"AB"[..], &[][..]),
+            (14, ETO_CLIPPED, &[0_i16, 0, 200, 100], b"AB", &[10_i16, 20]),
+            // 4 characters of one byte and 2 of two bytes in Big5, with one
+            // entry in Dx for each character
+            (17, 0, &[], &[84, 101, 115, 116, 180, 250, 184, 213], &[
+                24, 24, 24, 24, 48, 48,
+            ]),
+        ] {
+            let string_length = i16::try_from(string.len()).unwrap();
+            let mut payload = crate::imports::Vec::new();
+            payload.extend_from_slice(&50_i16.to_le_bytes()); // y
+            payload.extend_from_slice(&100_i16.to_le_bytes()); // x
+            payload.extend_from_slice(&string_length.to_le_bytes());
+            payload.extend_from_slice(&fw_opts.to_le_bytes());
+            for v in rectangle {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            payload.extend_from_slice(string);
+            for v in dx {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+            let data = build_record(
+                words,
+                crate::parser::RecordType::META_EXTTEXTOUT as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record = META_EXTTEXTOUT::parse(&mut reader, rs, rf).unwrap();
+
+            assert_eq!(record.x, 100);
+            assert_eq!(record.y, 50);
+            assert_eq!(record.string_length, string_length);
+            assert_eq!(record.rectangle.is_some(), !rectangle.is_empty());
+            assert_eq!(record.string, string);
+            assert_eq!(record.dx, dx);
+        }
     }
 
     #[test]
-    fn parse_with_clipped_rect_and_dx() {
-        let text = b"AB";
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&50_i16.to_le_bytes());
-        payload.extend_from_slice(&100_i16.to_le_bytes());
-        payload.extend_from_slice(&2_i16.to_le_bytes());
-        payload.extend_from_slice(&0x0004_u16.to_le_bytes()); // ETO_CLIPPED
-        for v in [0_i16, 0, 200, 100] {
-            payload.extend_from_slice(&v.to_le_bytes());
-        }
-        payload.extend_from_slice(text);
-        payload.extend_from_slice(&10_i16.to_le_bytes());
-        payload.extend_from_slice(&20_i16.to_le_bytes());
-        let data = build_record(
-            14,
-            crate::parser::RecordType::META_EXTTEXTOUT as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_EXTTEXTOUT::parse(&mut reader, rs, rf).unwrap();
-        assert!(record.rectangle.is_some());
-        assert_eq!(record.dx, vec![10, 20]);
-    }
+    fn parse_reads_options_and_padding() {
+        use crate::parser::ExtTextOutOptions as Opts;
 
-    /// Verifies that multi-byte strings where the Dx entry count
-    /// is less than string_length are parsed correctly.
-    #[test]
-    fn parse_multibyte_string_with_fewer_dx_entries() {
-        // "Test" (4 bytes) + 2 Big5 chars (4 bytes) = 8 bytes,
-        // but Dx only has 6 entries (one per character)
-        let string: &[u8] = &[84, 101, 115, 116, 180, 250, 184, 213];
-        let dx_values: &[i16] = &[24, 24, 24, 24, 48, 48];
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&50_i16.to_le_bytes()); // y
-        payload.extend_from_slice(&100_i16.to_le_bytes()); // x
-        payload.extend_from_slice(&8_i16.to_le_bytes()); // string_length
-        payload.extend_from_slice(&0_u16.to_le_bytes()); // fw_opts
-        payload.extend_from_slice(string);
-        for &v in dx_values {
-            payload.extend_from_slice(&v.to_le_bytes());
+        // (fwOpts, options, whether the record has a rectangle)
+        for (value, options, has_rectangle) in [
+            (0x0000_u16, &[][..], false),
+            (0x0002, &[Opts::ETO_OPAQUE], true),
+            (0x0004, &[Opts::ETO_CLIPPED], true),
+            (0x0010, &[Opts::ETO_GLYPH_INDEX], false),
+            (0x0080, &[Opts::ETO_RTLREADING], false),
+            (0x0400, &[Opts::ETO_NUMERICSLOCAL], false),
+            (0x0800, &[Opts::ETO_NUMERICSLATIN], false),
+            (0x2000, &[Opts::ETO_PDY], false),
+            (0x0009, &[], false),
+            (0x2002, &[Opts::ETO_OPAQUE, Opts::ETO_PDY], true),
+        ] {
+            let mut payload = vec![0; 4]; // Y, X
+            payload.extend_from_slice(&3_i16.to_le_bytes());
+            payload.extend_from_slice(&value.to_le_bytes());
+            if has_rectangle {
+                payload.extend_from_slice(&[0; 8]);
+            }
+            payload.extend_from_slice(b"abc\xEE");
+            payload.extend_from_slice(&5_i16.to_le_bytes());
+            let data = build_record(
+                3 + (payload.len() / 2) as u32,
+                crate::parser::RecordType::META_EXTTEXTOUT as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record = META_EXTTEXTOUT::parse(&mut reader, rs, rf).unwrap();
+
+            assert!(record.fw_opts.iter().eq(options), "{value:#06X}");
+            assert_eq!(record.rectangle.is_some(), has_rectangle);
+            assert_eq!(record.string, b"abc");
+            assert_eq!(record.dx, [5]);
         }
-        // record_size = 3 (header) + 4 (y,x,strlen,fwopts)
-        //             + 4 (string 8 bytes = 4 WORDs)
-        //             + 6 (dx 12 bytes = 6 WORDs) = 17
-        let data = build_record(
-            17,
-            crate::parser::RecordType::META_EXTTEXTOUT as u16,
-            &payload,
-        );
-        let (rs, rf, mut reader) = parse_record_header(&data);
-        let record = META_EXTTEXTOUT::parse(&mut reader, rs, rf).unwrap();
-        assert_eq!(record.string_length, 8);
-        assert_eq!(record.string, string);
-        assert_eq!(record.dx, dx_values);
     }
 }

@@ -25,12 +25,15 @@ pub struct BitmapInfoHeaderCore {
 }
 
 impl BitmapInfoHeaderCore {
+    /// The size of the header in bytes, which tells it from the others.
+    pub(crate) const HEADER_SIZE: u32 = 0x0000000C;
+
     #[cfg_attr(feature = "tracing", tracing::instrument(
         level = tracing::Level::TRACE,
         skip_all,
         err(level = tracing::Level::ERROR, Display),
     ))]
-    pub(super) fn parse<R: crate::Read>(
+    pub(crate) fn parse<R: crate::Read>(
         buf: &mut R,
         header_size: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
