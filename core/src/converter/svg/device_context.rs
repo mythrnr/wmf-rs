@@ -1,4 +1,5 @@
 use crate::{
+    converter::svg::util::round_to_hundredths,
     imports::*,
     parser::{
         BinaryRasterOperation, CharacterSet, ColorRef, PointS, PolyFillMode,
@@ -227,18 +228,46 @@ impl DeviceContext {
 }
 
 impl DeviceContext {
-    /// Returns a width and a height, given in logical coordinates, in SVG
-    /// units.
-    pub fn extent_to_absolute_extent(
+    /// Returns how far below the reference point of a text its alphabetic
+    /// baseline is, for a font of `font_size`.
+    ///
+    /// `dominant-baseline` is unreliable across SVG renderers; many
+    /// fall back to `auto` (alphabetic) regardless of the requested
+    /// value, which then offsets the text vertically. Moving the text
+    /// to the baseline and emitting no `dominant-baseline`
+    /// attribute keeps placement consistent across renderers.
+    ///
+    /// Ascent and descent fractions of the em differ by script, so
+    /// the charset selects the ratio: Latin/European (ANSI etc.)
+    /// uses ascent ≈ 0.8em and descent ≈ 0.2em; CJK (Shift-JIS,
+    /// Big5, GB2312, Hangul, Johab) glyphs fill nearly the whole em
+    /// above the baseline, so ascent ≈ 1.0em and descent ≈ 0em.
+    ///
+    /// Real metrics depend on the font, which the WMF stream does
+    /// not embed; these averages are accurate enough to keep text
+    /// inside its WMF bounding rectangle for both scripts.
+    pub fn baseline_offset(
         &self,
-        width: i16,
-        height: i16,
-    ) -> (f32, f32) {
-        let (origin_x, origin_y) = self.window.logical_to_device(0.0, 0.0);
-        let (x, y) =
-            self.window.logical_to_device(f32::from(width), f32::from(height));
+        font_size: f32,
+        charset: CharacterSet,
+    ) -> f32 {
+        let (ascent_ratio, descent_ratio) = match charset {
+            CharacterSet::SHIFTJIS_CHARSET
+            | CharacterSet::HANGUL_CHARSET
+            | CharacterSet::JOHAB_CHARSET
+            | CharacterSet::GB2312_CHARSET
+            | CharacterSet::CHINESEBIG5_CHARSET => (1.0_f32, 0.0_f32),
+            _ => (0.8_f32, 0.2_f32),
+        };
 
-        ((x - origin_x).abs(), (y - origin_y).abs())
+        match self.text_align_vertical {
+            // The reference point is on the top edge → down by ascent.
+            VerticalTextAlignmentMode::VTA_TOP => font_size * ascent_ratio,
+            // The reference point is on the bottom edge → up by descent.
+            VerticalTextAlignmentMode::VTA_BOTTOM => -font_size * descent_ratio,
+            // VTA_BASELINE: it already is on the baseline.
+            _ => 0.0,
+        }
     }
 
     pub fn point_s_to_absolute_point(&self, point: &PointS) -> PointS {
@@ -280,49 +309,14 @@ impl DeviceContext {
         }
     }
 
-    /// Moves the WMF reference point of a text, given in SVG units, so
-    /// that the resulting SVG `y` lands on the alphabetic baseline.
-    ///
-    /// `dominant-baseline` is unreliable across SVG renderers; many
-    /// fall back to `auto` (alphabetic) regardless of the requested
-    /// value, which then offsets the text vertically. Pre-shifting
-    /// `y` to the baseline and emitting no `dominant-baseline`
-    /// attribute keeps placement consistent across renderers.
-    ///
-    /// Ascent and descent fractions of the em differ by script, so
-    /// the charset selects the ratio: Latin/European (ANSI etc.)
-    /// uses ascent ≈ 0.8em and descent ≈ 0.2em; CJK (Shift-JIS,
-    /// Big5, GB2312, Hangul, Johab) glyphs fill nearly the whole em
-    /// above the baseline, so ascent ≈ 1.0em and descent ≈ 0em.
-    ///
-    /// Real metrics depend on the font, which the WMF stream does
-    /// not embed; these averages are accurate enough to keep text
-    /// inside its WMF bounding rectangle for both scripts.
-    pub fn shift_to_baseline(
-        &self,
-        point: &PointS,
-        font_size: i16,
-        charset: CharacterSet,
-    ) -> PointS {
-        let em = f32::from(font_size);
-        let (ascent_ratio, descent_ratio) = match charset {
-            CharacterSet::SHIFTJIS_CHARSET
-            | CharacterSet::HANGUL_CHARSET
-            | CharacterSet::JOHAB_CHARSET
-            | CharacterSet::GB2312_CHARSET
-            | CharacterSet::CHINESEBIG5_CHARSET => (1.0_f32, 0.0_f32),
-            _ => (0.8_f32, 0.2_f32),
-        };
-        let offset = match self.text_align_vertical {
-            // y points to the top edge → shift down by ascent.
-            VerticalTextAlignmentMode::VTA_TOP => em * ascent_ratio,
-            // y points to the bottom edge → shift up by descent.
-            VerticalTextAlignmentMode::VTA_BOTTOM => -em * descent_ratio,
-            // VTA_BASELINE: y already references the baseline.
-            _ => 0.0,
-        };
+    /// Returns the size of a logical unit on each axis in SVG units.
+    pub fn scale(&self) -> (f32, f32) {
+        // A window that was scaled by zero has no usable size.
+        let usable = |scale: f32| if scale.is_finite() { scale } else { 1.0 };
+        let (origin_x, origin_y) = self.window.logical_to_device(0.0, 0.0);
+        let (x, y) = self.window.logical_to_device(1.0, 1.0);
 
-        PointS { x: point.x, y: point.y.saturating_add(offset.round() as i16) }
+        (usable((x - origin_x).abs()), usable((y - origin_y).abs()))
     }
 
     pub fn text_anchor(&self) -> &'static str {
@@ -339,15 +333,20 @@ impl DeviceContext {
 
     /// Returns the styles for the space between characters and words.
     pub fn text_spacing_styles(&self) -> Vec<String> {
+        let (scale, _) = self.scale();
         let mut styles = Vec::with_capacity(2);
 
         if self.text_char_extra > 0 {
-            styles.push(format!("letter-spacing: {}px;", self.text_char_extra));
+            let letter_spacing =
+                round_to_hundredths(f32::from(self.text_char_extra) * scale);
+            styles.push(format!("letter-spacing: {letter_spacing}px;"));
         }
 
         if self.text_break_count > 0 && self.text_break_extra > 0 {
-            let word_spacing = f32::from(self.text_break_extra)
-                / f32::from(self.text_break_count);
+            let word_spacing = round_to_hundredths(
+                f32::from(self.text_break_extra) * scale
+                    / f32::from(self.text_break_count),
+            );
             styles.push(format!("word-spacing: {word_spacing}px;"));
         }
 
