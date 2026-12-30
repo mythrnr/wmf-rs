@@ -1164,7 +1164,7 @@ fn texts() {
             &[],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1173,7 +1173,7 @@ fn texts() {
             &[align(TA_RIGHT)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="end" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 60 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="end" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1182,7 +1182,7 @@ fn texts() {
             &[align(TA_CENTER)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="middle" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 75 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="middle" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1191,7 +1191,7 @@ fn texts() {
             &[align(TA_BOTTOM)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 46" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="46">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 90 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="46">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1200,7 +1200,7 @@ fn texts() {
             &[align(TA_BASELINE)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="50">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 90 54" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="60" y="50">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1209,7 +1209,7 @@ fn texts() {
             &[align(TA_UPDATECP), plain()],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 30 16" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="0" y="16">a&lt;b</text><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" text-anchor="start" x="30" y="16">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 60 20" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="0" y="16">a&lt;b</text><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" text-anchor="start" x="30" y="16">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1218,7 +1218,7 @@ fn texts() {
             &[],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem3"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem3"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1227,7 +1227,7 @@ fn texts() {
             &[record(RecordType::META_MOVETO, &[7, 9]), align(TA_UPDATECP)],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 9 23" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="9" y="23">ab</text></g></g></svg>"##,
+                r##"<svg viewBox="0 0 29 27" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="9" y="23">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1236,7 +1236,7 @@ fn texts() {
             &[],
             ext_text_out(b"ab", 0, &[5]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">ab</text></svg>"##,
             ),
         ),
         case(
@@ -1245,7 +1245,7 @@ fn texts() {
             &[],
             ext_text_out(b"abcd", 0, &[5, -6, 7, 8]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="59">c</tspan><tspan x="66">d</tspan></text></svg>"##,
+                r##"<svg viewBox="0 0 74 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="59">c</tspan><tspan x="66">d</tspan></text></svg>"##,
             ),
         ),
         case(
@@ -1254,7 +1254,7 @@ fn texts() {
             &[],
             ext_text_out(b"abcd", 0, &[5, 6]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="71">c</tspan><tspan x="71">d</tspan></text></svg>"##,
+                r##"<svg viewBox="0 0 71 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="65">b</tspan><tspan x="71">c</tspan><tspan x="71">d</tspan></text></svg>"##,
             ),
         ),
         case(
@@ -1263,7 +1263,7 @@ fn texts() {
             &[],
             ext_text_out(&japanese, 0, &[1, 20, 3, 40, 5]),
             Ok(
-                r##"<svg viewBox="0 0 60 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="70"><tspan>あ</tspan><tspan x="81">い</tspan><tspan x="124">c</tspan></text></svg>"##,
+                r##"<svg viewBox="0 0 129 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="70"><tspan>あ</tspan><tspan x="81">い</tspan><tspan x="124">c</tspan></text></svg>"##,
             ),
         ),
         case(
@@ -1272,7 +1272,7 @@ fn texts() {
             &[],
             ext_text_out(b"abc", 0, &[5, 6, 7]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;,&apos;Αριαλ&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
+                r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;,&apos;Αριαλ&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
             ),
         ),
         case(
@@ -1281,7 +1281,7 @@ fn texts() {
             &[],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem3" style="font-style: italic;text-decoration: underline line-through;" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem3" style="font-style: italic;text-decoration: underline line-through;" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1290,7 +1290,7 @@ fn texts() {
             &[],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 71 61" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" transform="rotate(-45.5, 71 61)" x="71" y="61">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 95 64" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" transform="rotate(-45.5, 71 61)" x="71" y="61">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1303,7 +1303,7 @@ fn texts() {
             ],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" style="letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" style="letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1312,7 +1312,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1321,7 +1321,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_RIGHT)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="30" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="end" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 70" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="30" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="end" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1330,7 +1330,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_CENTER)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="45" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="middle" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 75 70" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="45" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="middle" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1339,7 +1339,7 @@ fn texts() {
             &[],
             text_out(b"a<b"),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1351,7 +1351,7 @@ fn texts() {
             ],
             text_out(b"ab"),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem5" style="font-style: italic;text-decoration: underline line-through;letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem5" style="font-style: italic;text-decoration: underline line-through;letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></svg>"##,
             ),
         ),
         case(
@@ -1360,7 +1360,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
             text_out(b"ab"),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></svg>"##,
             ),
         ),
     ]);
@@ -2200,6 +2200,35 @@ fn frames_are_scaled() {
         let part = format!(r#"stroke-width="{expected}""#);
 
         assert!(svg.contains(&part), "{part}: {svg}");
+    }
+}
+
+/// The width of a text is an estimate, so it must not change what a file
+/// declares as its size.
+#[test]
+fn texts_extend_the_view_box_only_without_an_extent() {
+    let upwards = FontParams { escapement: 900, ..FONT };
+
+    for (desc, font, extent, expected) in [
+        ("Without an extent", FONT, None, "0 0 90 70"),
+        ("Upwards, without an extent", upwards, None, "0 0 80 50"),
+        ("With an extent", FONT, Some([68, 65]), "0 0 65 68"),
+    ] {
+        let mut records = vec![create_font(&font), select(0)];
+        if let Some(extent) = extent {
+            records.push(record(RecordType::META_SETWINDOWEXT, &extent));
+        }
+        records.push(text_out(b"abc"));
+
+        let data = super::wmf(1, &records);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.contains(&format!(r#"viewBox="{expected}""#)),
+            "{desc}: {svg}",
+        );
     }
 }
 

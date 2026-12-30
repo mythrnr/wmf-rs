@@ -383,6 +383,8 @@ pub struct Window {
     /// Viewport extent (None = not explicitly set)
     pub viewport_ext_x: Option<f32>,
     pub viewport_ext_y: Option<f32>,
+    /// Whether the file has set an extent, which then tells what is visible
+    pub has_extent: bool,
     /// Current mapping mode
     map_mode: crate::parser::MapMode,
 }
@@ -412,6 +414,7 @@ impl Default for Window {
             viewport_origin_y: 0.0,
             viewport_ext_x: None,
             viewport_ext_y: None,
+            has_extent: false,
             map_mode: crate::parser::MapMode::MM_TEXT,
         }
     }
@@ -490,7 +493,14 @@ impl Window {
     /// Returns what decides about the conversion of coordinates, without the
     /// bounds of what has been drawn.
     pub fn mapping(&self) -> Self {
-        Self { max_x: 0, max_y: 0, min_x: 0, min_y: 0, ..self.clone() }
+        Self {
+            max_x: 0,
+            max_y: 0,
+            min_x: 0,
+            min_y: 0,
+            has_extent: false,
+            ..self.clone()
+        }
     }
 
     fn offset_origin(&mut self, x: i16, y: i16) {
@@ -532,6 +542,7 @@ impl Window {
             return;
         }
 
+        self.has_extent = true;
         self.flip_x = x < 0.0;
         self.flip_y = y < 0.0;
 
