@@ -1217,7 +1217,7 @@ fn texts() {
             &[],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" style="shape-inside: polygon(1,2 1,40 30,40 30,2);" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem3"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1226,7 +1226,7 @@ fn texts() {
             &[record(RecordType::META_MOVETO, &[7, 9]), align(TA_UPDATECP)],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(1,2 1,40 30,40 30,2);" text-anchor="start" x="9" y="23">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 9 23" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="9" y="23">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1302,7 +1302,7 @@ fn texts() {
             ],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(1,2 1,40 30,40 30,2);letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip_text0"><rect height="38" width="29" x="1" y="2"></rect></clipPath></defs><g id="elem5"><g clip-path="url(#clip_text0)"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" style="letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></g></g></svg>"##,
             ),
         ),
         case(
@@ -1311,7 +1311,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1320,7 +1320,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_RIGHT)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="30" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="end" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="30" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="end" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1329,7 +1329,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE]), align(TA_CENTER)],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="45" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="middle" x="60" y="66">a&lt;b</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem5"><rect fill="#FFFFFF" height="20" stroke="none" width="30" x="45" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="middle" x="60" y="66">a&lt;b</text></g></svg>"##,
             ),
         ),
         case(
@@ -1359,7 +1359,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
             text_out(b"ab"),
             Ok(
-                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="50"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></svg>"##,
             ),
         ),
     ]);
@@ -1553,6 +1553,129 @@ fn round_corners_are_scaled() {
     }
 }
 
+/// The selected brush is #123456, and the background color is #00FF00.
+#[test]
+fn text_backgrounds_have_the_background_color() {
+    const TRANSPARENT: i16 = 1;
+    const OPAQUE: i16 = 2;
+    const ETO_OPAQUE: i16 = 0x0002;
+
+    let ext_text_out = |text: &[u8], options| {
+        // Y, X, StringLength, fwOpts, Rectangle
+        let length = i16::try_from(text.len()).unwrap();
+        let mut params = words(&[50, 60, length, options]);
+        if options != 0 {
+            params.extend(words(&[10, 20, 150, 90]));
+        }
+        params.extend(text);
+
+        record_from_bytes(RecordType::META_EXTTEXTOUT as u16, &params)
+    };
+    let cell = r##"<rect fill="#00FF00" height="20" stroke="none" width="20" x="60" y="50"></rect>"##;
+    let rectangle = r##"<rect fill="#00FF00" height="70" stroke="none" width="140" x="10" y="20"></rect>"##;
+    let text = r##"<text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text>"##;
+    let clipped = r#"<g clip-path="url(#clip_text0)">"#;
+
+    for (desc, mode, record, expected) in [
+        (
+            "Opaque",
+            OPAQUE,
+            ext_text_out(b"ab", 0),
+            format!(r#"<g id="elem7">{cell}{text}</g>"#),
+        ),
+        (
+            "Opaque TEXTOUT",
+            OPAQUE,
+            text_out(b"ab"),
+            format!(r#"<g id="elem7">{cell}{text}</g>"#),
+        ),
+        (
+            "Rectangle",
+            TRANSPARENT,
+            ext_text_out(b"ab", ETO_OPAQUE),
+            format!(r#"<g id="elem7">{rectangle}{text}</g>"#),
+        ),
+        (
+            "Opaque and rectangle",
+            OPAQUE,
+            ext_text_out(b"ab", ETO_OPAQUE),
+            format!(r#"<g id="elem7">{rectangle}<g>{cell}{text}</g></g>"#),
+        ),
+        (
+            "Clipped to the rectangle",
+            OPAQUE,
+            ext_text_out(b"ab", ETO_OPAQUE | ETO_CLIPPED),
+            format!(
+                r#"<g id="elem7">{rectangle}<g>{clipped}<g>{cell}{text}</g></g></g></g>"#
+            ),
+        ),
+    ] {
+        let data = super::wmf(2, &[
+            create_font(&FONT),
+            select(0),
+            create_brush(0, 0),
+            select(1),
+            record_from_bytes(RecordType::META_SETBKCOLOR as u16, &[
+                0, 0xFF, 0, 0,
+            ]),
+            super::record(RecordType::META_SETBKMODE as u16, &[mode]),
+            record,
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(svg.contains(&expected), "{desc}: {expected}: {svg}");
+    }
+}
+
+/// The clip of the device context applies in addition to that of the text.
+#[test]
+fn clipped_texts_stay_within_the_clip() {
+    let data = super::wmf(1, &[
+        create_font(&FONT),
+        select(0),
+        // Bottom, Right, Top, Left
+        record(RecordType::META_INTERSECTCLIPRECT, &[40, 30, 20, 10]),
+        ext_text_out(b"ab", ETO_CLIPPED, &[]),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    for part in [
+        r#"<clipPath id="clip3"><rect height="20" width="20" x="10" y="20">"#,
+        r#"<clipPath id="clip_text1"><rect height="38" width="29" x="1" y="2">"#,
+        r#"<g clip-path="url(#clip3)" id="elem4"><g clip-path="url(#clip_text1)"><text "#,
+    ] {
+        assert!(svg.contains(part), "{part}: {svg}");
+    }
+}
+
+/// The background covers the text only if both are turned.
+#[test]
+fn backgrounds_of_rotated_texts_are_rotated() {
+    let font = FontParams { escapement: 900, ..FONT };
+    let data = super::wmf(1, &[
+        create_font(&font),
+        select(0),
+        record(RecordType::META_SETBKMODE, &[2]), // OPAQUE
+        text_out(b"ab"),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+    let rotation = r#"transform="rotate(-90, 76 50)""#;
+
+    assert_eq!(svg.matches(rotation).count(), 2, "{svg}");
+    assert!(
+        svg.contains(&format!(
+            r#"stroke="none" {rotation} width="20" x="76" y="34""#
+        )),
+        "{svg}",
+    );
+}
+
 /// The window is stretched to three times its width and twice its height.
 #[test]
 fn texts_are_scaled() {
@@ -1587,7 +1710,7 @@ fn texts_are_scaled() {
                 ext_text_out(b"abc", 0, &[5, 6, 7]),
             ],
             vec![
-                r#"height="40" stroke="none" width="54" x="126" y="92""#,
+                r#"height="40" stroke="none" width="54" x="126" y="100""#,
                 r#"text-anchor="start" x="126" y="132""#,
             ],
         ),
@@ -1780,7 +1903,7 @@ fn text_out_is_aligned() {
         let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
 
         for part in [
-            format!(r#"width="30" x="{background_x}" y="46""#),
+            format!(r#"width="30" x="{background_x}" y="50""#),
             format!(r#"text-anchor="{anchor}" x="60" y="66""#),
         ] {
             assert!(svg.contains(&part), "{mode}: {part}: {svg}");

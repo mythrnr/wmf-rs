@@ -1,12 +1,9 @@
 const META_DIBBITBLT: u16 = 0x0940;
-const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
 const META_FRAMEREGION: u16 = 0x0429;
 const META_PAINTREGION: u16 = 0x012B;
 const META_PATBLT: u16 = 0x061D;
-const META_SETBKMODE: u16 = 0x0102;
 
-const OPAQUE: i16 = 2;
 const PATCOPY: u32 = 0x00F0_0021;
 
 /// A record that starts with a raster operation, followed by 16-bit values.
@@ -50,7 +47,6 @@ fn pattern_is_defined_once_per_brush() {
         super::create_pattern_brush(100, 0),
         super::create_region(1),
         super::select(0),
-        super::record(META_SETBKMODE, &[OPAQUE]),
     ];
 
     let cases = [
@@ -66,10 +62,6 @@ fn pattern_is_defined_once_per_brush() {
         TestCase {
             desc: "FRAMEREGION",
             record: super::record(META_FRAMEREGION, &[1, 0, 2, 2]),
-        },
-        TestCase {
-            desc: "Background of opaque text",
-            record: super::record(META_EXTTEXTOUT, &[0, 0, 0, 0]),
         },
         TestCase {
             desc: "PATBLT",
