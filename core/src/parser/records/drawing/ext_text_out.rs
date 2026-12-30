@@ -159,12 +159,13 @@ impl META_EXTTEXTOUT {
     ///
     /// # Returns
     ///
-    /// A UTF-8 string, or `ParseError` if decoding fails.
+    /// A UTF-8 string, in which bytes that are invalid in the character set
+    /// are replaced with U+FFFD. This does not fail.
     pub fn into_utf8(
         &self,
         charset: crate::parser::CharacterSet,
     ) -> Result<crate::imports::String, crate::parser::ParseError> {
-        crate::parser::bytes_into_utf8(&self.string, charset)
+        Ok(crate::parser::bytes_into_utf8(&self.string, charset))
     }
 }
 

@@ -308,56 +308,47 @@ impl ReadLeField for u32 {
     }
 }
 
-/// Converts the given byte slice to a UTF-8 string using the specified
-/// character set.
-///
-/// # Arguments
-///
-/// - `bytes` - The byte slice to convert.
-/// - `charset` - The character set indicating the encoding of the byte slice.
-///
-/// # Returns
-///
-/// - On success, returns a UTF-8 string.
-/// - On failure to decode, returns a `ParseError`.
+/// Convert a byte slice to a UTF-8 string based on the specified character set.
 ///
 /// If `SYMBOL_CHARSET` is specified, the function uses the symbol charset table
 /// for conversion. Otherwise, it decodes using the provided encoding and
-/// removes any null ( `\0` ) characters from the result.
+/// removes any null ( `\0` ) characters from the result. Bytes that are invalid
+/// in the encoding are replaced with U+FFFD, so that they do not make the whole
+/// file unreadable.
 fn bytes_into_utf8(
     bytes: &[u8],
     charset: crate::parser::CharacterSet,
-) -> Result<crate::imports::String, crate::parser::ParseError> {
+) -> crate::imports::String {
     if charset == crate::parser::CharacterSet::SYMBOL_CHARSET {
         // The symbol-charset lookup table never maps to `\0`, so a second
         // pass to strip null characters would be a no-op allocation.
-        return Ok(bytes
+        return bytes
             .iter()
             .filter_map(|&v| map_symbol_charset(v))
-            .collect::<crate::imports::String>());
+            .collect::<crate::imports::String>();
     }
 
     match charset {
         crate::parser::CharacterSet::JOHAB_CHARSET => {
-            return Ok(johab_into_utf8(bytes));
+            return johab_into_utf8(bytes);
         }
         crate::parser::CharacterSet::OEM_CHARSET => {
-            return Ok(bytes
+            return bytes
                 .iter()
                 .filter(|&&v| v != 0)
                 .map(|&v| map_oem_charset(v))
-                .collect::<crate::imports::String>());
+                .collect::<crate::imports::String>();
         }
         _ => {}
     }
 
     let encoding: &'static encoding_rs::Encoding = charset.into();
-    let (cow, _, had_errors) = encoding.decode(bytes);
+    // The charset of the font decides, even if the text begins like a byte
+    // order mark.
+    let (cow, had_errors) = encoding.decode_without_bom_handling(bytes);
 
     if had_errors {
-        return Err(crate::parser::ParseError::UnexpectedPattern {
-            cause: "Failed to decode string with specified charset".into(),
-        });
+        debug!(?charset, "replaced bytes that are invalid in the charset");
     }
 
     // Avoid the unconditional `cow.replace('\0', "")` allocation
@@ -366,9 +357,9 @@ fn bytes_into_utf8(
     if cow.contains('\0') {
         let mut owned = cow.into_owned();
         owned.retain(|c| c != '\0');
-        Ok(owned)
+        owned
     } else {
-        Ok(cow.into_owned())
+        cow.into_owned()
     }
 }
 
@@ -514,9 +505,14 @@ mod tests {
             // A character that lacks its second byte
             (CharacterSet::JOHAB_CHARSET, b"a\x88", "a\u{FFFD}"),
             (CharacterSet::SHIFTJIS_CHARSET, b"a\x82\xA0", "aあ"),
+            // Not valid in the charset
+            (CharacterSet::SHIFTJIS_CHARSET, b"a\xFFb", "a\u{FFFD}b"),
+            (CharacterSet::GREEK_CHARSET, b"\xAA\xE1", "\u{FFFD}α"),
+            // The byte order mark of UTF-8
+            (CharacterSet::ANSI_CHARSET, b"\xEF\xBB\xBFa", "ï»¿a"),
             (CharacterSet::SYMBOL_CHARSET, b"ab", "αβ"),
         ] {
-            let text = super::bytes_into_utf8(bytes, charset).unwrap();
+            let text = super::bytes_into_utf8(bytes, charset);
             let is_complete = bytes != b"a\x88";
 
             assert_eq!(text, expected, "{charset:?}");
@@ -537,7 +533,7 @@ mod tests {
             CharacterSet::OEM_CHARSET,
             CharacterSet::JOHAB_CHARSET,
         ] {
-            let text = super::bytes_into_utf8(b"a\0b\0", charset).unwrap();
+            let text = super::bytes_into_utf8(b"a\0b\0", charset);
 
             assert_eq!(text, "ab", "{charset:?}");
         }

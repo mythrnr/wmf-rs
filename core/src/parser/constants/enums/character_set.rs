@@ -71,7 +71,15 @@ impl CharacterSet {
             Self::JOHAB_CHARSET => {
                 text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
             }
-            _ => <&encoding_rs::Encoding>::from(self).encode(text).0.len(),
+            _ => {
+                let encoding = <&encoding_rs::Encoding>::from(self);
+
+                // Each of the characters between stands for an invalid byte.
+                text.split(char::REPLACEMENT_CHARACTER)
+                    .map(|valid| encoding.encode(valid).0.len() + 1)
+                    .sum::<usize>()
+                    - 1
+            }
         }
     }
 }
