@@ -1,5 +1,5 @@
 #[test]
-fn chord_is_closed_through_the_center() {
+fn chord_is_closed_with_a_straight_line() {
     use wmf_core::converter::Player;
 
     struct TestCase {
@@ -23,7 +23,7 @@ fn chord_is_closed_through_the_center() {
                 top_rect: 40,
                 left_rect: 40,
             },
-            expected_svg: r##"<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path d="M 40 80 A 40 40 0 0 1 120 80 L 80 80 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            expected_svg: r##"<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path d="M 40 80 A 40 40 0 0 0 120 80 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
         },
         TestCase {
             desc: "Vertical ellipse chord",
@@ -39,7 +39,7 @@ fn chord_is_closed_through_the_center() {
                 top_rect: 40,
                 left_rect: 40,
             },
-            expected_svg: r##"<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path d="M 80 40 A 40 40 0 0 1 80 120 L 80 80 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
+            expected_svg: r##"<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path d="M 80 40 A 40 40 0 0 0 80 120 Z" fill="none" fill-rule="evenodd" id="elem1" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
         },
         TestCase {
             desc: "Skip when rx/ry is zero",

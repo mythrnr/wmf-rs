@@ -1,5 +1,6 @@
 mod device_context;
 mod document;
+mod ellipse;
 mod node;
 mod ternary_raster_operator;
 mod util;
@@ -8,6 +9,7 @@ use crate::{
     converter::{
         ConvertError, GraphicsObject, GraphicsObjects, PlayError,
         svg::{
+            ellipse::{Ellipse, EllipticalArc},
             node::{Data, Node},
             ternary_raster_operator::TernaryRasterOperator,
             util::{
@@ -45,29 +47,6 @@ where
     crate::converter::convert(buffer, SVGPlayer::new())
 }
 
-/// An ellipse in logical coordinates.
-struct EllipseShape {
-    rx: f32,
-    ry: f32,
-    center_x: f32,
-    center_y: f32,
-}
-
-impl EllipseShape {
-    /// Returns the center, rounded to whole coordinates.
-    fn center(&self) -> PointS {
-        PointS {
-            x: self.center_x.round() as i16,
-            y: self.center_y.round() as i16,
-        }
-    }
-
-    /// Returns whether the ellipse has no area.
-    fn is_degenerate(&self) -> bool {
-        self.rx == 0.0 || self.ry == 0.0
-    }
-}
-
 #[derive(Default)]
 pub struct SVGPlayer {
     context_stack: Vec<crate::converter::svg::device_context::DeviceContext>,
@@ -78,8 +57,8 @@ pub struct SVGPlayer {
     // table alone.
     object_table: GraphicsObjects,
     // Tracks how many elements have been emitted per WMF record so that
-    // `id` attributes stay unique when a single record produces multiple
-    // SVG elements (e.g. PIE emits an ellipse and a path).
+    // `id` attributes stay unique even if a caller of the player uses the
+    // same record number twice.
     record_element_counts: BTreeMap<usize, usize>,
 }
 
@@ -248,23 +227,29 @@ impl SVGPlayer {
         )
     }
 
-    /// Returns the ellipse that is bounded by `rect`, in logical coordinates.
-    fn ellipse_in(rect: &Rect) -> EllipseShape {
-        // Use f32 to avoid precision loss from integer division.
-        // Take abs() because SVG requires non-negative radii,
-        // while WMF may have inverted bounding rectangles.
-        EllipseShape {
-            rx: (f32::from(rect.right - rect.left) / 2.0).abs(),
-            ry: (f32::from(rect.bottom - rect.top) / 2.0).abs(),
-            center_x: f32::midpoint(
-                f32::from(rect.left),
-                f32::from(rect.right),
-            ),
-            center_y: f32::midpoint(
-                f32::from(rect.top),
-                f32::from(rect.bottom),
-            ),
+    /// Returns the arc of the ellipse in `rect` between two radials, whose
+    /// ends are `start` and `end`. All are given in logical coordinates. There
+    /// is no arc if the ellipse has no area.
+    fn elliptical_arc(
+        &mut self,
+        rect: &Rect,
+        start: &PointS,
+        end: &PointS,
+    ) -> Option<EllipticalArc> {
+        let context = &self.context_current;
+        let ellipse = Ellipse::from(&context.rect_to_absolute_rect(rect));
+        if ellipse.is_degenerate() {
+            return None;
         }
+
+        let arc = EllipticalArc::new(
+            ellipse,
+            &context.point_s_to_absolute_point(start),
+            &context.point_s_to_absolute_point(end),
+        );
+        self.extend_window_by(&arc.bounds());
+
+        Some(arc)
     }
 
     /// Estimates the width of `text` from the size of the font, because the
@@ -274,6 +259,14 @@ impl SVGPlayer {
 
         let half_size = f32::from(font_size) / 2.0;
         half_size * f32::from(i16::try_from(text.width()).unwrap_or(1))
+    }
+
+    /// Makes sure that `rect`, given in SVG units, is visible.
+    fn extend_window_by(&mut self, rect: &Rect) {
+        self.context_current
+            .extend_window(&PointS { x: rect.left, y: rect.top });
+        self.context_current
+            .extend_window(&PointS { x: rect.right, y: rect.bottom });
     }
 
     /// Returns an element that is painted with the selected brush and pen.
@@ -651,39 +644,25 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_ARC,
     ) -> Result<Self, PlayError> {
-        let start = self.convert_point(record.x_start_arc, record.y_start_arc);
-        let end = self.convert_point(record.x_end_arc, record.y_end_arc);
-        let shape = Self::ellipse_in(&Rect {
-            left: record.left_rect,
-            top: record.top_rect,
-            right: record.right_rect,
-            bottom: record.bottom_rect,
-        });
-        let EllipseShape { rx, ry, .. } = shape;
-        let PointS { x, y } = shape.center();
-        let center = self.convert_point(x, y);
-        let start_dx = f32::from(start.x - center.x);
-        let start_dy = f32::from(start.y - center.y);
-        let end_dx = f32::from(end.x - center.x);
-        let end_dy = f32::from(end.y - center.y);
+        let arc = self.elliptical_arc(
+            &Rect {
+                left: record.left_rect,
+                top: record.top_rect,
+                right: record.right_rect,
+                bottom: record.bottom_rect,
+            },
+            &PointS { x: record.x_start_arc, y: record.y_start_arc },
+            &PointS { x: record.x_end_arc, y: record.y_end_arc },
+        );
+        let Some(arc) = arc else {
+            if self.log_limit.allow() {
+                info!("META_ARC is skipped because rx or ry is zero.");
+            }
 
-        // Calculate cross product to determine if the arc is larger than 180
-        // degrees. Invert the sign because upper-left is origin.
-        let cross = -(start_dx * end_dy - start_dy * end_dx);
-        // If the arc is less than 180 degrees (equivalent to the cross product
-        // is positive), it is not the larger arc.
-        let large_arc = i16::from(cross < 0.0);
+            return Ok(self);
+        };
 
-        // sweep is always 0 (equivalent to "counter-clockwise" in SVG)
-        let data = Data::new()
-            .move_to(format_args!("{} {}", start.x, start.y))
-            .elliptical_arc_to(format_args!(
-                "{rx} {ry} {} {large_arc} {} {} {}",
-                0, 0, end.x, end.y,
-            ));
-        let path = self.stroked_path(data);
-
-        self.context_current.set_drawing_position(end);
+        let path = self.stroked_path(arc.outline());
         self.push_element(record_number, path)?;
 
         Ok(self)
@@ -744,46 +723,27 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_CHORD,
     ) -> Result<Self, PlayError> {
-        let shape = Self::ellipse_in(&Rect {
-            left: record.left_rect,
-            top: record.top_rect,
-            right: record.right_rect,
-            bottom: record.bottom_rect,
-        });
-        let EllipseShape { rx, ry, .. } = shape;
-        if shape.is_degenerate() {
+        let arc = self.elliptical_arc(
+            &Rect {
+                left: record.left_rect,
+                top: record.top_rect,
+                right: record.right_rect,
+                bottom: record.bottom_rect,
+            },
+            &PointS { x: record.x_radial1, y: record.y_radial1 },
+            &PointS { x: record.x_radial2, y: record.y_radial2 },
+        );
+        let Some(arc) = arc else {
             if self.log_limit.allow() {
                 info!("META_CHORD is skipped because rx or ry is zero.");
             }
 
             return Ok(self);
-        }
-        let center =
-            self.context_current.point_s_to_absolute_point(&shape.center());
+        };
 
-        let p1 = self.context_current.point_s_to_absolute_point(&PointS {
-            x: record.x_radial1,
-            y: record.y_radial1,
-        });
-        let p2 = self.context_current.point_s_to_absolute_point(&PointS {
-            x: record.x_radial2,
-            y: record.y_radial2,
-        });
-
-        let path = self.filled_shape("path");
-
-        let large_arc = 0;
-        let sweep = 1;
-        let data = Data::new()
-            .move_to(format_args!("{} {}", p1.x, p1.y))
-            .elliptical_arc_to(format_args!(
-                "{} {} 0 {} {} {} {}",
-                rx, ry, large_arc, sweep, p2.x, p2.y
-            ))
-            .line_to(format_args!("{} {}", center.x, center.y))
-            .close();
-        let path = path.set_string("d", String::from(data));
-
+        let path = self
+            .filled_shape("path")
+            .set_string("d", String::from(arc.outline().close()));
         self.push_element(record_number, path)?;
 
         Ok(self)
@@ -1012,18 +972,18 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_ELLIPSE,
     ) -> Result<Self, PlayError> {
-        let shape = Self::ellipse_in(&Rect {
+        let bounds = self.context_current.rect_to_absolute_rect(&Rect {
             left: record.left_rect,
             top: record.top_rect,
             right: record.right_rect,
             bottom: record.bottom_rect,
         });
-        let EllipseShape { rx, ry, .. } = shape;
+        let shape = Ellipse::from(&bounds);
 
         if shape.is_degenerate() {
             if self.log_limit.allow() {
                 info!(
-                    %rx, %ry,
+                    rx = %shape.rx, ry = %shape.ry,
                     "META_ELLIPSE is skipped because rx or ry is zero.",
                 );
             }
@@ -1031,15 +991,14 @@ impl crate::converter::Player for SVGPlayer {
             return Ok(self);
         }
 
-        let ellipse = self.filled_shape("ellipse");
-        let PointS { x, y } = shape.center();
-        let point = self.convert_point(x, y);
+        self.extend_window_by(&bounds);
 
-        let ellipse = ellipse
-            .set("cx", point.x)
-            .set("cy", point.y)
-            .set("rx", rx)
-            .set("ry", ry);
+        let ellipse = self
+            .filled_shape("ellipse")
+            .set("cx", shape.center_x)
+            .set("cy", shape.center_y)
+            .set("rx", shape.rx)
+            .set("ry", shape.ry);
 
         self.push_element(record_number, ellipse)?;
 
@@ -1547,34 +1506,35 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_PIE,
     ) -> Result<Self, PlayError> {
-        let ellipse = self.filled_shape("ellipse");
-        let shape = Self::ellipse_in(&Rect {
-            left: record.left_rect,
-            top: record.top_rect,
-            right: record.right_rect,
-            bottom: record.bottom_rect,
-        });
-        let EllipseShape { rx, ry, .. } = shape;
+        let arc = self.elliptical_arc(
+            &Rect {
+                left: record.left_rect,
+                top: record.top_rect,
+                right: record.right_rect,
+                bottom: record.bottom_rect,
+            },
+            &PointS { x: record.x_radial1, y: record.y_radial1 },
+            &PointS { x: record.x_radial2, y: record.y_radial2 },
+        );
+        let Some(arc) = arc else {
+            if self.log_limit.allow() {
+                info!("META_PIE is skipped because rx or ry is zero.");
+            }
 
-        let ellipse = ellipse
-            .set("cx", shape.center_x)
-            .set("cy", shape.center_y)
-            .set("rx", rx)
-            .set("ry", ry);
+            return Ok(self);
+        };
 
-        let p1 = self.convert_point(record.x_radial1, record.y_radial1);
-        let PointS { x, y } = shape.center();
-        let center = self.convert_point(x, y);
-        let p2 = self.convert_point(record.x_radial2, record.y_radial2);
+        let Ellipse { center_x, center_y, .. } = *arc.ellipse();
+        let center =
+            PointS { x: center_x.round() as i16, y: center_y.round() as i16 };
+        self.context_current.extend_window(&center);
 
-        let data = Data::new()
-            .move_to(format_args!("{} {}", p1.x, p1.y))
-            .line_to(format_args!("{} {}", center.x, center.y))
-            .line_to(format_args!("{} {}", p2.x, p2.y));
-        let path = self.stroked_path(data);
-
-        self.context_current.set_drawing_position(p2);
-        self.push_element(record_number, ellipse)?;
+        let data = arc
+            .outline()
+            .line_to(format_args!("{center_x} {center_y}"))
+            .close();
+        let path =
+            self.filled_shape("path").set_string("d", String::from(data));
         self.push_element(record_number, path)?;
 
         Ok(self)
@@ -1862,13 +1822,17 @@ impl crate::converter::Player for SVGPlayer {
             return Ok(self);
         }
 
+        // The record holds the size of the ellipse, not its radii.
+        let (corner_width, corner_height) = self
+            .context_current
+            .extent_to_absolute_extent(record.width, record.height);
         let rect = rect
             .set("x", x)
             .set("y", y)
             .set("height", height)
             .set("width", width)
-            .set("rx", record.width)
-            .set("ry", record.height);
+            .set("rx", corner_width / 2.0)
+            .set("ry", corner_height / 2.0);
 
         self.push_element(record_number, rect)?;
 
