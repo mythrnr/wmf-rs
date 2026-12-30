@@ -177,7 +177,7 @@ impl Font {
 
             let ansi_charset = crate::parser::CharacterSet::ANSI_CHARSET;
             let facename =
-                crate::parser::bytes_into_utf8(&bytes[..len], ansi_charset)?;
+                crate::parser::bytes_into_utf8(&bytes[..len], ansi_charset);
 
             let mut fallback_facename = Vec::new();
 
@@ -186,9 +186,13 @@ impl Font {
                 != <&encoding_rs::Encoding>::from(ansi_charset)
             {
                 let facename_as_charset =
-                    crate::parser::bytes_into_utf8(&bytes[..len], charset)?;
+                    crate::parser::bytes_into_utf8(&bytes[..len], charset);
 
-                if facename != facename_as_charset {
+                // No font has a name with replaced characters.
+                if facename != facename_as_charset
+                    && !facename_as_charset
+                        .contains(char::REPLACEMENT_CHARACTER)
+                {
                     fallback_facename.push(facename_as_charset);
                 }
             }
@@ -376,13 +380,9 @@ mod tests {
                 Some(("‚\u{A0}", &["あ"])),
             ),
             (CharacterSet::OEM_CHARSET, b"\x82", Some(("‚", &["é"]))),
-            (
-                CharacterSet::JOHAB_CHARSET,
-                b"\x88\x61",
-                Some(("ˆa", &["\u{FFFD}"])),
-            ),
+            (CharacterSet::JOHAB_CHARSET, b"\x88\x61", Some(("ˆa", &[]))),
             // The first half of a character of two bytes
-            (CharacterSet::SHIFTJIS_CHARSET, b"\x82", None),
+            (CharacterSet::SHIFTJIS_CHARSET, b"\x82", Some(("‚", &[]))),
         ] {
             let mut data = build_font(bytes);
             data[13] = charset as u8;
