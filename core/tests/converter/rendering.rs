@@ -563,42 +563,42 @@ fn brushes() {
             "Horizontal hatch",
             create_brush(BS_HATCHED, 0),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0.5 L 10 0.5" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Vertical hatch",
             create_brush(BS_HATCHED, 1),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0.5 0 L 0.5 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Forward diagonal hatch",
             create_brush(BS_HATCHED, 2),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M -1 -1 L 11 11 M -1 9 L 1 11 M 9 -1 L 11 1" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Backward diagonal hatch",
             create_brush(BS_HATCHED, 3),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 10 L 10 0" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M -1 11 L 11 -1 M -1 1 L 1 -1 M 9 11 L 11 9" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Cross hatch",
             create_brush(BS_HATCHED, 4),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 0 M 0 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0.5 L 10 0.5 M 0.5 0 L 0.5 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
             "Diagonal cross hatch",
             create_brush(BS_HATCHED, 5),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M 0 0 L 10 10 M 10 0 L 0 10" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><path d="M -1 -1 L 11 11 M -1 9 L 1 11 M 9 -1 L 11 1 M -1 11 L 11 -1 M -1 1 L 1 -1 M 9 11 L 11 9" stroke="#123456"></path></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(

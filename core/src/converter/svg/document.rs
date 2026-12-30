@@ -268,35 +268,34 @@ impl From<&Brush> for Fill {
             }
             Brush::Hatched { color_ref, brush_hatch } => {
                 const SIZE: &str = "10";
+                // The pattern cuts off what is outside of its tile. Lines
+                // along an edge are half a unit away from it, and diagonal
+                // ones reach beyond the corners, also from the tiles beside.
+                const FALLING: &str =
+                    "M -1 -1 L 11 11 M -1 9 L 1 11 M 9 -1 L 11 1";
+                const HORIZONTAL: &str = "M 0 0.5 L 10 0.5";
+                const RISING: &str =
+                    "M -1 11 L 11 -1 M -1 1 L 1 -1 M 9 11 L 11 9";
+                const VERTICAL: &str = "M 0.5 0 L 0.5 10";
 
-                let data = match brush_hatch {
-                    crate::parser::HatchStyle::HS_HORIZONTAL => Data::new()
-                        .move_to("0 0")
-                        .line_to(format_args!("{SIZE} 0")),
-                    crate::parser::HatchStyle::HS_VERTICAL => Data::new()
-                        .move_to("0 0")
-                        .line_to(format_args!("0 {SIZE}")),
-                    crate::parser::HatchStyle::HS_FDIAGONAL => Data::new()
-                        .move_to("0 0")
-                        .line_to(format_args!("{SIZE} {SIZE}")),
-                    crate::parser::HatchStyle::HS_BDIAGONAL => Data::new()
-                        .move_to(format_args!("0 {SIZE}"))
-                        .line_to(format_args!("{SIZE} 0")),
-                    crate::parser::HatchStyle::HS_CROSS => Data::new()
-                        .move_to("0 0")
-                        .line_to(format_args!("{SIZE} 0"))
-                        .move_to("0 0")
-                        .line_to(format_args!("0 {SIZE}")),
-                    crate::parser::HatchStyle::HS_DIAGCROSS => Data::new()
-                        .move_to("0 0")
-                        .line_to(format_args!("{SIZE} {SIZE}"))
-                        .move_to(format_args!("{SIZE} 0"))
-                        .line_to(format_args!("0 {SIZE}")),
+                let data: Cow<'static, str> = match brush_hatch {
+                    crate::parser::HatchStyle::HS_HORIZONTAL => {
+                        HORIZONTAL.into()
+                    }
+                    crate::parser::HatchStyle::HS_VERTICAL => VERTICAL.into(),
+                    crate::parser::HatchStyle::HS_FDIAGONAL => FALLING.into(),
+                    crate::parser::HatchStyle::HS_BDIAGONAL => RISING.into(),
+                    crate::parser::HatchStyle::HS_CROSS => {
+                        format!("{HORIZONTAL} {VERTICAL}").into()
+                    }
+                    crate::parser::HatchStyle::HS_DIAGCROSS => {
+                        format!("{FALLING} {RISING}").into()
+                    }
                 };
 
                 let path = Node::new("path")
                     .set_string("stroke", css_color_from_color_ref(color_ref))
-                    .set_string("d", String::from(data));
+                    .set_string("d", data);
 
                 Fill::Pattern { pattern: Self::pattern(SIZE, SIZE, path) }
             }
