@@ -37,21 +37,6 @@ impl Rect {
     }
 }
 
-impl Rect {
-    pub fn overlap(&self, other: &Rect) -> Option<Rect> {
-        let left = self.left.max(other.left);
-        let top = self.top.min(other.top);
-        let right = self.right.min(other.right);
-        let bottom = self.bottom.max(other.bottom);
-
-        if left < right && bottom < top {
-            Some(Rect { left, top, right, bottom })
-        } else {
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
