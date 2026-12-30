@@ -16,7 +16,7 @@ pub struct META_EXTFLOODFILL {
     pub mode: crate::parser::FloodFill,
     /// ColorRef (4 bytes): A 32-bit ColorRef Object that defines the color
     /// value.
-    pub color_ref: i16,
+    pub color_ref: crate::parser::ColorRef,
     /// Y (2 bytes): A 16-bit signed integer that defines the y-coordinate, in
     /// logical units, of the point to be set.
     pub y: i16,
@@ -49,12 +49,69 @@ impl META_EXTFLOODFILL {
 
         let mode =
             read_with(buf, &mut record_size, crate::parser::FloodFill::parse)?;
-        let color_ref = read_field(buf, &mut record_size)?;
+        let color_ref =
+            read_with(buf, &mut record_size, crate::parser::ColorRef::parse)?;
         let y = read_field(buf, &mut record_size)?;
         let x = read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
         Ok(Self { record_size, record_function, mode, color_ref, y, x })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::records::test_helpers::*;
+
+    #[test]
+    fn parse_ok() {
+        for (mode, [red, green, blue], y, x) in [
+            (
+                crate::parser::FloodFill::FLOODFILLBORDER,
+                [0x11, 0x22, 0x33],
+                50_i16,
+                100_i16,
+            ),
+            (
+                crate::parser::FloodFill::FLOODFILLSURFACE,
+                [0xFF, 0x00, 0x80],
+                -1,
+                i16::MIN,
+            ),
+        ] {
+            let mut payload = crate::imports::Vec::new();
+            payload.extend_from_slice(&(mode as u16).to_le_bytes());
+            payload.extend_from_slice(&[red, green, blue, 0]);
+            payload.extend_from_slice(&y.to_le_bytes());
+            payload.extend_from_slice(&x.to_le_bytes());
+            let data = build_record(
+                8,
+                crate::parser::RecordType::META_EXTFLOODFILL as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record = META_EXTFLOODFILL::parse(&mut reader, rs, rf).unwrap();
+
+            assert_eq!(record.mode, mode);
+            assert_eq!(record.color_ref.red, red);
+            assert_eq!(record.color_ref.green, green);
+            assert_eq!(record.color_ref.blue, blue);
+            assert_eq!(record.y, y);
+            assert_eq!(record.x, x);
+            assert!(reader.is_empty());
+        }
+    }
+
+    #[test]
+    fn parse_without_x() {
+        let data = build_record(
+            7,
+            crate::parser::RecordType::META_EXTFLOODFILL as u16,
+            &[0; 8],
+        );
+        let (rs, rf, mut reader) = parse_record_header(&data);
+        assert!(META_EXTFLOODFILL::parse(&mut reader, rs, rf).is_err());
     }
 }
