@@ -1,5 +1,10 @@
 use crate::{
-    converter::svg::{document::Document, node::Node, util::url_string},
+    converter::svg::{
+        document::Document,
+        node::Node,
+        placement::{Destination, SourcePart},
+        util::url_string,
+    },
     imports::*,
     parser::{DeviceIndependentBitmap, TernaryRasterOperation},
 };
@@ -22,28 +27,40 @@ impl Source {
             }
         }
     }
+
+    /// Returns the width and the height in pixels
+    fn size(&self) -> (i32, i32) {
+        match self {
+            Source::Bitmap16(data) => {
+                (i32::from(data.width), i32::from(data.height))
+            }
+            Source::DeviceIndependentBitmap(data) => {
+                let header = &data.dib_header_info;
+
+                (
+                    i32::try_from(header.width()).unwrap_or(i32::MAX),
+                    i32::try_from(header.height()).unwrap_or(i32::MAX),
+                )
+            }
+        }
+    }
 }
 
 pub struct TernaryRasterOperator {
     operation: TernaryRasterOperation,
-    x: i16,
-    y: i16,
-    height: i16,
-    width: i16,
+    destination: Destination,
     brush: Arc<crate::parser::Brush>,
     source: Option<Source>,
+    source_part: Option<SourcePart>,
 }
 
 impl TernaryRasterOperator {
     pub fn new(
         operation: TernaryRasterOperation,
-        x: i16,
-        y: i16,
-        height: i16,
-        width: i16,
+        destination: Destination,
         brush: Arc<crate::parser::Brush>,
     ) -> Self {
-        Self { operation, x, y, height, width, brush, source: None }
+        Self { operation, destination, brush, source: None, source_part: None }
     }
 }
 
@@ -56,6 +73,11 @@ impl TernaryRasterOperator {
     /// Blend a node with what is drawn below it
     fn blended(node: Node, blend_mode: &str) -> Node {
         node.set_string("style", format!("mix-blend-mode: {blend_mode};"))
+    }
+
+    /// Returns the rectangle that is drawn to, in SVG units
+    pub fn bounds(&self) -> crate::parser::Rect {
+        self.destination.bounds().clone()
     }
 
     /// Add a color-inversion SVG filter to definitions and return the
@@ -74,15 +96,6 @@ impl TernaryRasterOperator {
         let filter = Node::new("filter").add(transfer);
 
         url_string(&document.define_with_id("rop_inv", filter))
-    }
-
-    /// Generate an element that covers the destination
-    fn destination(&self, name: &'static str) -> Node {
-        Node::new(name)
-            .set("x", self.x)
-            .set("y", self.y)
-            .set("width", self.width)
-            .set("height", self.height)
     }
 
     /// Render inverted source composited with pattern, both
@@ -108,7 +121,7 @@ impl TernaryRasterOperator {
     }
 
     fn rect(&self, fill: impl Into<Cow<'static, str>>) -> Node {
-        self.destination("rect").set_string("fill", fill)
+        self.destination.rect().set_string("fill", fill)
     }
 
     pub fn run(
@@ -224,9 +237,14 @@ impl TernaryRasterOperator {
 
     /// Render the source bitmap as an image
     fn source_image(&mut self) -> Node {
-        let bitmap = self.source.take().unwrap().into_bitmap();
+        let source = self.source.take().unwrap();
+        let size = source.size();
 
-        self.destination("image").set_string("href", bitmap.as_data_url())
+        self.destination.image(
+            source.into_bitmap().as_data_url(),
+            size,
+            self.source_part.as_ref(),
+        )
     }
 
     /// Render the source bitmap with a blend mode
@@ -239,6 +257,12 @@ impl TernaryRasterOperator {
         let filter = Self::create_invert_filter(document);
 
         self.source_image().set_string("filter", filter)
+    }
+
+    /// Draws only `part` of the source bitmap
+    pub fn source_part(mut self, part: SourcePart) -> Self {
+        self.source_part = part.into();
+        self
     }
 
     /// Render source image composited with pattern using the

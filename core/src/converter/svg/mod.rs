@@ -2,6 +2,7 @@ mod device_context;
 mod document;
 mod ellipse;
 mod node;
+mod placement;
 mod ternary_raster_operator;
 mod util;
 
@@ -11,6 +12,7 @@ use crate::{
         svg::{
             ellipse::{Ellipse, EllipticalArc},
             node::{Data, Node},
+            placement::{Destination, SourcePart},
             ternary_raster_operator::TernaryRasterOperator,
             util::{
                 DisplayPoint, Stroke, css_color_from_color_ref,
@@ -176,6 +178,25 @@ impl SVGPlayer {
         });
     }
 
+    /// Returns where a bitmap is drawn whose position and size are given in
+    /// logical coordinates.
+    fn bitmap_destination(
+        &self,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    ) -> Destination {
+        let context = &self.context_current;
+        let first = context.point_s_to_absolute_point(&PointS { x, y });
+        let last = context.point_s_to_absolute_point(&PointS {
+            x: x.saturating_add(width),
+            y: y.saturating_add(height),
+        });
+
+        Destination::new(&first, &last)
+    }
+
     fn check_denominators(
         record_name: &str,
         x_denom: i16,
@@ -216,6 +237,27 @@ impl SVGPlayer {
             i16::try_from(x).unwrap_or(i16::MAX),
             i16::try_from(y).unwrap_or(i16::MAX),
         )
+    }
+
+    /// Returns the part of `dib` that begins at (`x`, `y`). The origin of a
+    /// bitmap whose rows are stored from the bottom up is its lower left
+    /// corner.
+    fn dib_part(
+        dib: &crate::parser::DeviceIndependentBitmap,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    ) -> SourcePart {
+        let header = &dib.dib_header_info;
+        let [x, y, width, height] = [x, y, width, height].map(i32::from);
+
+        if header.is_top_down() {
+            return SourcePart::new(x, y, width, height);
+        }
+
+        let bitmap_height = i32::try_from(header.height()).unwrap_or(i32::MAX);
+        SourcePart::from_lower_left(x, y, width, height, bitmap_height)
     }
 
     /// Returns the arc of the ellipse in `rect` between two radials, whose
@@ -499,11 +541,13 @@ impl SVGPlayer {
         record_number: usize,
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
+        let bounds = operator.bounds();
         let Some(elem) = operator.run(&mut self.document, &mut self.log_limit)
         else {
             return Ok(());
         };
 
+        self.extend_window_by(&bounds);
         self.push_element(record_number, elem)
     }
 
@@ -762,10 +806,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = TernaryRasterOperator::new(
             *raster_operation,
-            *x_dest,
-            *y_dest,
-            *height,
-            *width,
+            self.bitmap_destination(*x_dest, *y_dest, *width, *height),
             self.selected_brush().clone(),
         );
         let operator = match record {
@@ -966,10 +1007,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = TernaryRasterOperator::new(
             *raster_operation,
-            *x_dest,
-            *y_dest,
-            *height,
-            *width,
+            self.bitmap_destination(*x_dest, *y_dest, *width, *height),
             self.selected_brush().clone(),
         );
         let operator = match record {
@@ -1011,16 +1049,30 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = TernaryRasterOperator::new(
             *raster_operation,
-            *x_dest,
-            *y_dest,
-            *dest_height,
-            *dest_width,
+            self.bitmap_destination(
+                *x_dest,
+                *y_dest,
+                *dest_width,
+                *dest_height,
+            ),
             self.selected_brush().clone(),
         );
         let operator = match record {
             crate::parser::META_DIBSTRETCHBLT::WithBitmap {
-                target, ..
-            } => operator.source_bitmap(*target),
+                target,
+                x_src,
+                y_src,
+                src_width,
+                src_height,
+                ..
+            } => operator
+                .source_part(SourcePart::new(
+                    i32::from(x_src),
+                    i32::from(y_src),
+                    i32::from(src_width),
+                    i32::from(src_height),
+                ))
+                .source_bitmap(*target),
             crate::parser::META_DIBSTRETCHBLT::WithoutBitmap { .. } => operator,
         };
 
@@ -2092,17 +2144,41 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_SETDIBTODEV,
     ) -> Result<Self, PlayError> {
-        let bitmap = crate::converter::Bitmap::from(record.dib);
-        let point = self.convert_unsigned_point(record.x_dest, record.y_dest);
+        let crate::parser::META_SETDIBTODEV {
+            dib,
+            x_dest,
+            y_dest,
+            width,
+            height,
+            x_dib,
+            y_dib,
+            ..
+        } = record;
+        // The fields are unsigned, but programs write negative positions.
+        let [x_dest, y_dest] = [x_dest, y_dest].map(u16::cast_signed);
+        let [width, height, x_dib, y_dib] = [width, height, x_dib, y_dib]
+            .map(|v| i16::try_from(v).unwrap_or(i16::MAX));
+        let first = self
+            .context_current
+            .point_s_to_absolute_point(&PointS { x: x_dest, y: y_dest });
+        let (scale_x, scale_y) = self.context_current.scale();
+        // The bitmap is copied without being stretched, so the direction of
+        // the axes does not mirror it.
+        let last = PointS {
+            x: (f32::from(first.x) + f32::from(width) * scale_x).round() as i16,
+            y: (f32::from(first.y) + f32::from(height) * scale_y).round()
+                as i16,
+        };
 
-        let image = Node::new("image")
-            .set("x", point.x)
-            .set("y", point.y)
-            .set("width", record.width)
-            .set("height", record.height)
-            .set_string("href", bitmap.as_data_url());
+        let operator = TernaryRasterOperator::new(
+            crate::parser::TernaryRasterOperation::SRCCOPY,
+            Destination::new(&first, &last),
+            self.selected_brush().clone(),
+        )
+        .source_part(Self::dib_part(&dib, x_dib, y_dib, width, height))
+        .source_bitmap(dib);
 
-        self.push_element(record_number, image)?;
+        self.run_raster_operator(record_number, operator)?;
 
         Ok(self)
     }
@@ -2444,16 +2520,30 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = TernaryRasterOperator::new(
             *raster_operation,
-            *x_dest,
-            *y_dest,
-            *dest_height,
-            *dest_width,
+            self.bitmap_destination(
+                *x_dest,
+                *y_dest,
+                *dest_width,
+                *dest_height,
+            ),
             self.selected_brush().clone(),
         );
         let operator = match record {
-            crate::parser::META_STRETCHBLT::WithBitmap { target, .. } => {
-                operator.source_bitmap16(target)
-            }
+            crate::parser::META_STRETCHBLT::WithBitmap {
+                target,
+                x_src,
+                y_src,
+                src_width,
+                src_height,
+                ..
+            } => operator
+                .source_part(SourcePart::new(
+                    i32::from(x_src),
+                    i32::from(y_src),
+                    i32::from(src_width),
+                    i32::from(src_height),
+                ))
+                .source_bitmap16(target),
             crate::parser::META_STRETCHBLT::WithoutBitmap { .. } => operator,
         };
 
@@ -2477,18 +2567,20 @@ impl crate::converter::Player for SVGPlayer {
             dest_width,
             y_dst,
             x_dst,
+            src_height,
+            src_width,
+            y_src,
+            x_src,
             dib,
             ..
         } = record;
 
         let operator = TernaryRasterOperator::new(
             raster_operation,
-            x_dst,
-            y_dst,
-            dest_height,
-            dest_width,
+            self.bitmap_destination(x_dst, y_dst, dest_width, dest_height),
             self.selected_brush().clone(),
         )
+        .source_part(Self::dib_part(&dib, x_src, y_src, src_width, src_height))
         .source_bitmap(dib);
 
         self.run_raster_operator(record_number, operator)?;

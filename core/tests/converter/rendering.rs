@@ -893,112 +893,112 @@ fn raster_operations() {
             "BLACKNESS",
             dib_bit_blt(Rop::BLACKNESS),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="black" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect fill="black" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "WHITENESS",
             dib_bit_blt(Rop::WHITENESS),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "SRCCOPY",
             dib_bit_blt(Rop::SRCCOPY),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "PATCOPY",
             dib_bit_blt(Rop::PATCOPY),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "NOTSRCCOPY",
             dib_bit_blt(Rop::NOTSRCCOPY),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "SRCPAINT",
             dib_bit_blt(Rop::SRCPAINT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "SRCAND",
             dib_bit_blt(Rop::SRCAND),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "SRCINVERT",
             dib_bit_blt(Rop::SRCINVERT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: difference;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "SRCERASE",
             dib_bit_blt(Rop::SRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "NOTSRCERASE",
             dib_bit_blt(Rop::NOTSRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "DSTINVERT",
             dib_bit_blt(Rop::DSTINVERT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><rect fill="white" height="10" id="elem3" stroke="none" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "PATINVERT",
             dib_bit_blt(Rop::PATINVERT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "MERGECOPY",
             dib_bit_blt(Rop::MERGECOPY),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(
             "MERGEPAINT",
             dib_bit_blt(Rop::MERGEPAINT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "PATPAINT",
             dib_bit_blt(Rop::PATPAINT),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
             ),
         ),
         case(
             "PN",
             dib_bit_blt(Rop::PN),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
@@ -1012,7 +1012,7 @@ fn raster_operations() {
             "PATCOPY without a bitmap",
             dib_bit_blt_without_bitmap(Rop::PATCOPY),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
@@ -1032,14 +1032,14 @@ fn raster_operations() {
                 &bitmap16(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(
             "BITBLT without a bitmap",
             raster(META_BITBLT, Rop::PATCOPY, &[0, 0, 0, 10, 20, 30, 40], &[]),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         // SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth, YDest, XDest
@@ -1052,7 +1052,7 @@ fn raster_operations() {
                 &bitmap16(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(
@@ -1064,7 +1064,7 @@ fn raster_operations() {
                 &[],
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
@@ -1076,7 +1076,7 @@ fn raster_operations() {
                 &dib(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(
@@ -1088,7 +1088,7 @@ fn raster_operations() {
                 &[],
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         // ColorUsage, then as META_STRETCHBLT
@@ -1101,7 +1101,7 @@ fn raster_operations() {
                 &dib(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         // Height, Width, YLeft, XLeft
@@ -1128,7 +1128,7 @@ fn raster_operations() {
                 &[words(&[0, 1, 0, 0, 0, 10, 20, -1, -1]), dib()].concat(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 32767 32767" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" width="20" x="32767" y="32767"></image></svg>"#,
+                r#"<svg viewBox="-1 -1 20 10" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="-1" y="-1"></image></svg>"#,
             ),
         ),
     ]);
@@ -1998,6 +1998,138 @@ fn large_bounding_boxes_are_not_mirrored() {
 
     assert!(svg.contains(r#"viewBox="0 0 32767 20000""#), "{svg}");
     assert!(svg.contains(r#"width="1000" x="1000" y="500""#), "{svg}");
+}
+
+/// The bitmaps have 2x1 pixels and are drawn to 20x10 logical units.
+#[test]
+fn bitmaps_follow_the_mapping() {
+    use RecordType::{
+        META_DIBSTRETCHBLT, META_SETDIBTODEV, META_SETVIEWPORTEXT,
+        META_SETWINDOWEXT, META_SETWINDOWORG, META_STRETCHDIB,
+    };
+
+    const SRCCOPY: TernaryRasterOperation = TernaryRasterOperation::SRCCOPY;
+
+    let stretch_dib = |source: [i16; 4], dest: [i16; 4]| {
+        // ColorUsage, SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth,
+        // YDst, XDst
+        let values = [&[0], &source[..], &dest[..]].concat();
+        raster(META_STRETCHDIB, SRCCOPY, &values, &dib())
+    };
+    let stretch_blt = |source: [i16; 4], dest: [i16; 4]| {
+        let values = [source, dest].concat();
+        raster(META_DIBSTRETCHBLT, SRCCOPY, &values, &dib())
+    };
+    let to_dev = |dest: [i16; 4]| {
+        // ColorUsage, ScanCount, StartScan, YDib, XDib, Height, Width, YDest,
+        // XDest
+        let mut params = words(&[0, 1, 0, 0, 0]);
+        params.extend(words(&dest));
+        params.extend(dib());
+        record_from_bytes(META_SETDIBTODEV as u16, &params)
+    };
+    // MM_ANISOTROPIC, from 100x100 to 200x300
+    let scaled = vec![
+        record(RecordType::META_SETMAPMODE, &[8]),
+        record(META_SETWINDOWEXT, &[100, 100]),
+        record(META_SETVIEWPORTEXT, &[300, 200]),
+    ];
+    // The y-axis points up from (-50, 50) at the upper left.
+    let upwards = vec![
+        record(META_SETWINDOWORG, &[50, -50]),
+        record(META_SETWINDOWEXT, &[-100, 100]),
+    ];
+    let whole = [1, 2, 0, 0];
+    let plain = |x, y, width, height| {
+        (
+            format!(r#"<image height="{height}" href="#),
+            format!(r#"width="{width}" x="{x}" y="{y}"></image>"#),
+            false,
+        )
+    };
+    let mirrored = |x, y, width, height| {
+        let (start, end, _) = plain(x, y, width, height);
+        (start, end, true)
+    };
+
+    for (desc, mapping, bitmap, (start, end, is_mirrored)) in [
+        (
+            "STRETCHDIB, scaled",
+            &scaled,
+            stretch_dib(whole, [10, 20, 30, 40]),
+            plain(80, 90, 40, 30),
+        ),
+        (
+            "DIBSTRETCHBLT, scaled",
+            &scaled,
+            stretch_blt(whole, [10, 20, 30, 40]),
+            plain(80, 90, 40, 30),
+        ),
+        (
+            "SETDIBTODEV, scaled",
+            &scaled,
+            to_dev([10, 20, 30, 40]),
+            plain(80, 90, 40, 30),
+        ),
+        (
+            "Negative width",
+            &scaled,
+            stretch_dib(whole, [10, -20, 30, 40]),
+            mirrored(40, 90, 40, 30),
+        ),
+        (
+            "A negative height on an axis that points up is upright",
+            &upwards,
+            stretch_dib(whole, [-10, 20, 30, -40]),
+            plain(10, 20, 20, 10),
+        ),
+        (
+            "A positive height on an axis that points up is mirrored",
+            &upwards,
+            stretch_dib(whole, [10, 20, 30, -40]),
+            mirrored(10, 10, 20, 10),
+        ),
+        (
+            "SETDIBTODEV is not mirrored",
+            &upwards,
+            to_dev([10, 20, 30, -40]),
+            plain(10, 20, 20, 10),
+        ),
+        (
+            "SETDIBTODEV at a negative position",
+            &upwards,
+            to_dev([10, 20, -30, -40]),
+            plain(10, 80, 20, 10),
+        ),
+    ] {
+        let mut records = mapping.clone();
+        records.push(bitmap);
+        let data = super::wmf(0, &records);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(svg.contains(&start), "{desc}: {start}: {svg}");
+        assert!(svg.contains(&end), "{desc}: {end}: {svg}");
+        assert_eq!(svg.contains("matrix("), is_mirrored, "{desc}: {svg}");
+    }
+
+    // The second pixel of the bitmap, clipped to a rectangle
+    let data = super::wmf(0, &[
+        record(RecordType::META_INTERSECTCLIPRECT, &[99, 99, 0, 0]),
+        stretch_dib([1, -1, 0, 2], [10, 20, 30, 40]),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    for part in [
+        r#"<g clip-path="url(#clip1)" id="elem2"><g transform="matrix(-1 0 0 1 100 0)"><svg height="10" "#,
+        r#"viewBox="1 0 1 1" width="20" x="40" y="30"><image height="1" "#,
+        r#"viewBox="0 0 60 40""#,
+    ] {
+        assert!(svg.contains(part), "{part}: {svg}");
+    }
 }
 
 /// The clip must not turn with the text.

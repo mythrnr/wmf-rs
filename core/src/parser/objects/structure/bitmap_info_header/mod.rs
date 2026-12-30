@@ -135,6 +135,16 @@ impl BitmapInfoHeader {
         2u32.pow(bit_count as u32)
     }
 
+    /// Returns whether the rows are stored from the top down.
+    pub(crate) fn is_top_down(&self) -> bool {
+        match self {
+            Self::Core(_) => false,
+            Self::Info(BitmapInfoHeaderInfo { height, .. })
+            | Self::V4(BitmapInfoHeaderV4 { height, .. })
+            | Self::V5(BitmapInfoHeaderV5 { height, .. }) => *height < 0,
+        }
+    }
+
     pub fn size(&self) -> usize {
         let size = match self {
             Self::Core(BitmapInfoHeaderCore {
