@@ -1208,7 +1208,7 @@ fn texts() {
             &[align(TA_UPDATECP), plain()],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 30 32" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="0" y="16">a&lt;b</text><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" text-anchor="start" x="30" y="32">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 30 16" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem4" text-anchor="start" x="0" y="16">a&lt;b</text><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" text-anchor="start" x="30" y="16">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1226,7 +1226,7 @@ fn texts() {
             &[record(RecordType::META_MOVETO, &[7, 9]), align(TA_UPDATECP)],
             ext_text_out(b"ab", ETO_CLIPPED, &[]),
             Ok(
-                r##"<svg viewBox="0 0 39 47" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(10,9 10,47 39,47 39,9);" text-anchor="start" x="9" y="23">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem5" style="shape-inside: polygon(1,2 1,40 30,40 30,2);" text-anchor="start" x="9" y="23">ab</text></svg>"##,
             ),
         ),
         case(
@@ -1338,7 +1338,7 @@ fn texts() {
             &[],
             text_out(b"a<b"),
             Ok(
-                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" style="" x="60" y="66">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
             ),
         ),
         case(
@@ -1350,7 +1350,7 @@ fn texts() {
             ],
             text_out(b"ab"),
             Ok(
-                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem5" style="font-style: italic;text-decoration: underline line-through;letter-spacing: 3px;word-spacing: 1.5px;" x="60" y="66">ab</text></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="normal" id="elem5" style="font-style: italic;text-decoration: underline line-through;letter-spacing: 3px;word-spacing: 1.5px;" text-anchor="start" x="60" y="66">ab</text></svg>"##,
             ),
         ),
         case(
@@ -1359,7 +1359,7 @@ fn texts() {
             &[record(RecordType::META_SETBKMODE, &[OPAQUE])],
             text_out(b"ab"),
             Ok(
-                r##"<svg viewBox="0 0 60 50" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" style="" x="60" y="66">ab</text></g></svg>"##,
+                r##"<svg viewBox="0 0 60 66" xmlns="http://www.w3.org/2000/svg"><g id="elem4"><rect fill="#FFFFFF" height="20" stroke="none" width="20" x="60" y="46"></rect><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" text-anchor="start" x="60" y="66">ab</text></g></svg>"##,
             ),
         ),
     ]);
@@ -1550,6 +1550,105 @@ fn round_corners_are_scaled() {
         let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
 
         assert!(svg.contains(expected), "{window:?}, {viewport:?}: {svg}");
+    }
+}
+
+/// A line from the current position (100, 40) tells where the text has moved
+/// it. The records have the coordinates (60, 50), which must not matter.
+#[test]
+fn texts_move_the_current_position() {
+    const TA_LEFT: i16 = 0x0000;
+    const TA_UPDATECP: i16 = 0x0001;
+    const TA_RIGHT: i16 = 0x0002;
+    const TA_CENTER: i16 = 0x0006;
+    const TA_BASELINE: i16 = 0x0018;
+
+    let distances = [10, 20, 30];
+
+    for (desc, mode, text, anchor, line) in [
+        ("TEXTOUT", TA_LEFT, text_out(b"abc"), "start", "M 130 40 L 9 9"),
+        ("TEXTOUT, right", TA_RIGHT, text_out(b"abc"), "end", "M 70 40 L 9 9"),
+        (
+            "TEXTOUT, center",
+            TA_CENTER,
+            text_out(b"abc"),
+            "middle",
+            "M 100 40 L 9 9",
+        ),
+        (
+            "TEXTOUT, baseline",
+            TA_BASELINE,
+            text_out(b"abc"),
+            "start",
+            "M 130 40 L 9 9",
+        ),
+        (
+            "EXTTEXTOUT",
+            TA_LEFT,
+            ext_text_out(b"abc", 0, &[]),
+            "start",
+            "M 130 40 L 9 9",
+        ),
+        (
+            "EXTTEXTOUT, distances",
+            TA_LEFT,
+            ext_text_out(b"abc", 0, &distances),
+            "start",
+            "M 160 40 L 9 9",
+        ),
+        (
+            "EXTTEXTOUT, right",
+            TA_RIGHT,
+            ext_text_out(b"abc", 0, &[]),
+            "end",
+            "M 70 40 L 9 9",
+        ),
+    ] {
+        let y = if mode == TA_BASELINE { 40 } else { 56 };
+        let data = super::wmf(1, &[
+            create_font(&FONT),
+            select(0),
+            // Y, X
+            record(RecordType::META_MOVETO, &[40, 100]),
+            record(RecordType::META_SETTEXTALIGN, &[mode | TA_UPDATECP]),
+            text,
+            record(RecordType::META_LINETO, &[9, 9]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let position = format!(r#"text-anchor="{anchor}" x="100" y="{y}""#);
+
+        assert!(svg.contains(&position), "{desc}: {svg}");
+        assert!(svg.contains(&format!(r#" d="{line}""#)), "{desc}: {svg}");
+    }
+}
+
+/// The alignment applies to the background of the text as well.
+#[test]
+fn text_out_is_aligned() {
+    const OPAQUE: i16 = 2;
+
+    for (mode, anchor, background_x) in
+        [(0x0000, "start", 60), (0x0002, "end", 30), (0x0006, "middle", 45)]
+    {
+        let data = super::wmf(1, &[
+            create_font(&FONT),
+            select(0),
+            record(RecordType::META_SETBKMODE, &[OPAQUE]),
+            record(RecordType::META_SETTEXTALIGN, &[mode]),
+            text_out(b"abc"),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        for part in [
+            format!(r#"width="30" x="{background_x}" y="46""#),
+            format!(r#"text-anchor="{anchor}" x="60" y="66""#),
+        ] {
+            assert!(svg.contains(&part), "{mode}: {part}: {svg}");
+        }
     }
 }
 

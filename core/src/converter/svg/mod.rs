@@ -100,7 +100,7 @@ impl SVGPlayer {
     ) -> Node {
         use unicode_segmentation::UnicodeSegmentation;
 
-        if dx.len() <= 1 {
+        if !Self::has_distances(dx) {
             return text.add(Node::new_text(content));
         }
 
@@ -160,18 +160,37 @@ impl SVGPlayer {
         text
     }
 
-    /// Moves the drawing position behind `content`, which was drawn at `point`,
-    /// if the text alignment asks for that.
-    fn advance_drawing_position(&mut self, content: &str, point: &PointS) {
+    /// Moves the current position past `content`, which was drawn from
+    /// `reference`, if the text alignment asks for that. `dx` holds the
+    /// distances between the characters.
+    fn advance_drawing_position(
+        &mut self,
+        content: &str,
+        dx: &[i16],
+        reference: &PointS,
+    ) {
         if !self.context_current.text_align_update_cp {
             return;
         }
 
-        let font_size =
-            self.context_current.object_selected.font.svg_font_size();
-        let dx = Self::estimated_text_width(content, font_size).round() as i16;
-        self.context_current
-            .set_drawing_position(PointS { x: point.x + dx, y: point.y });
+        let width = if Self::has_distances(dx) {
+            dx.iter().map(|d| f32::from(*d)).sum()
+        } else {
+            let font_size =
+                self.context_current.object_selected.font.svg_font_size();
+            Self::estimated_text_width(content, font_size)
+        };
+        let x = f32::from(reference.x)
+            + match self.context_current.text_align_horizontal {
+                TextAlignmentMode::TA_CENTER => 0.0,
+                TextAlignmentMode::TA_RIGHT => -width,
+                _ => width,
+            };
+
+        self.context_current.set_drawing_position(PointS {
+            x: x.round() as i16,
+            y: reference.y,
+        });
     }
 
     fn check_denominators(
@@ -194,17 +213,6 @@ impl SVGPlayer {
     fn convert_point(&mut self, x: i16, y: i16) -> PointS {
         let point =
             self.context_current.point_s_to_absolute_point(&PointS { x, y });
-        self.context_current.extend_window(&point);
-        point
-    }
-
-    fn convert_point_for_text(&mut self, x: i16, y: i16) -> PointS {
-        let src = PointS { x, y };
-        let point = if self.context_current.text_align_update_cp {
-            self.context_current.point_s_to_relative_point(&src)
-        } else {
-            self.context_current.point_s_to_absolute_point(&src)
-        };
         self.context_current.extend_window(&point);
         point
     }
@@ -292,6 +300,12 @@ impl SVGPlayer {
                 ),
             }),
         }
+    }
+
+    /// Returns whether `dx` places the characters of a text. A single distance
+    /// has no second character to place.
+    fn has_distances(dx: &[i16]) -> bool {
+        dx.len() > 1
     }
 
     fn horizontal_alignment(mode: u16) -> TextAlignmentMode {
@@ -497,10 +511,10 @@ impl SVGPlayer {
 
     /// Returns the style that clips a text to `rect`.
     fn shape_inside_style(&mut self, rect: &Rect) -> String {
-        let tl = self.convert_point_for_text(rect.left, rect.top);
-        let tr = self.convert_point_for_text(rect.right, rect.top);
-        let bl = self.convert_point_for_text(rect.left, rect.bottom);
-        let br = self.convert_point_for_text(rect.right, rect.bottom);
+        let tl = self.convert_point(rect.left, rect.top);
+        let tr = self.convert_point(rect.right, rect.top);
+        let bl = self.convert_point(rect.left, rect.bottom);
+        let br = self.convert_point(rect.right, rect.bottom);
 
         format!(
             "shape-inside: polygon({} {} {} {});",
@@ -520,6 +534,20 @@ impl SVGPlayer {
         Stroke::from(self.selected_pen()).set_props(path)
     }
 
+    /// Returns where the baseline of a text begins, ends or has its center,
+    /// depending on the alignment, for the reference point of the text.
+    fn text_baseline(&mut self, reference: &PointS) -> PointS {
+        let font = &self.context_current.object_selected.font;
+        let point = self.context_current.shift_to_baseline(
+            reference,
+            font.svg_font_size(),
+            font.charset,
+        );
+
+        self.context_current.extend_window(&point);
+        point
+    }
+
     /// Returns a text element at `point`, given in SVG units, with the
     /// selected font and the current text color.
     fn text_element(&self, point: &PointS) -> Node {
@@ -529,6 +557,16 @@ impl SVGPlayer {
             .set_string("fill", self.context_current.text_color_as_css_color());
 
         self.context_current.object_selected.font.set_props(text, point)
+    }
+
+    /// Returns the reference point of a text in SVG units. The coordinates of
+    /// the record do not matter if the current position is used.
+    fn text_reference(&self, x: i16, y: i16) -> PointS {
+        if self.context_current.text_align_update_cp {
+            self.context_current.drawing_position.clone()
+        } else {
+            self.context_current.point_s_to_absolute_point(&PointS { x, y })
+        }
     }
 
     fn vertical_alignment(mode: u16) -> VerticalTextAlignmentMode {
@@ -554,55 +592,28 @@ impl SVGPlayer {
         }
     }
 
-    /// Draws a rectangle behind `text`, which shows `content` at `point` with
-    /// the current text alignment.
-    fn with_aligned_text_background(
-        &mut self,
+    /// Draws a rectangle that is filled with `fill` behind `text`, which shows
+    /// `content` at `point` with the current text alignment.
+    fn with_text_background(
+        &self,
         text: Node,
         content: &str,
         point: &PointS,
+        fill: String,
     ) -> Node {
         let font_size =
             self.context_current.object_selected.font.svg_font_size();
-        let bg_fill = if matches!(**self.selected_brush(), Brush::Null) {
-            css_color_from_color_ref(&self.context_current.text_bk_color)
-        } else {
-            self.resolve_fill()
-        };
-
-        let estimated_width = Self::estimated_text_width(content, font_size);
-
-        let rect_x = match self.context_current.text_align_horizontal {
-            TextAlignmentMode::TA_CENTER => {
-                f32::from(point.x) - estimated_width / 2.0
-            }
-            TextAlignmentMode::TA_RIGHT => f32::from(point.x) - estimated_width,
-            _ => f32::from(point.x),
-        };
-
-        Self::with_text_background(
-            text,
-            rect_x,
-            point.y,
-            estimated_width,
-            font_size,
-            bg_fill,
-        )
-    }
-
-    /// Draws a rectangle behind `text`, whose baseline is at `baseline_y`.
-    fn with_text_background(
-        text: Node,
-        x: f32,
-        baseline_y: i16,
-        width: f32,
-        font_size: i16,
-        fill: String,
-    ) -> Node {
+        let width = Self::estimated_text_width(content, font_size);
         let height = f32::from(font_size);
+        let x = f32::from(point.x)
+            - match self.context_current.text_align_horizontal {
+                TextAlignmentMode::TA_CENTER => width / 2.0,
+                TextAlignmentMode::TA_RIGHT => width,
+                _ => 0.0,
+            };
         let background = Node::new("rect")
             .set("x", x)
-            .set("y", f32::from(baseline_y) - height)
+            .set("y", f32::from(point.y) - height)
             .set("width", width)
             .set("height", height)
             .set_string("fill", fill)
@@ -1105,28 +1116,8 @@ impl crate::converter::Player for SVGPlayer {
         let text_content = record.into_utf8(font_charset).map_err(|err| {
             PlayError::InvalidRecord { cause: err.to_string() }
         })?;
-        let font_size =
-            self.context_current.object_selected.font.svg_font_size();
-        let point = {
-            // update_cp == true: already in SVG space, no conversion
-            let point = if self.context_current.text_align_update_cp {
-                self.context_current.drawing_position.clone()
-            } else {
-                self.context_current.point_s_to_absolute_point(&PointS {
-                    x: record.x,
-                    y: record.y,
-                })
-            };
-
-            let point = self.context_current.shift_to_baseline(
-                &point,
-                font_size,
-                font_charset,
-            );
-
-            self.context_current.extend_window(&point);
-            point
-        };
+        let reference = self.text_reference(record.x, record.y);
+        let point = self.text_baseline(&reference);
         let text_anchor = self.context_current.text_anchor();
         let shape_inside = record
             .rectangle
@@ -1156,11 +1147,16 @@ impl crate::converter::Player for SVGPlayer {
             text = text.set_string("style", styles.join(""));
         }
 
-        self.advance_drawing_position(&text_content, &point);
+        self.advance_drawing_position(&text_content, &record.dx, &reference);
 
         if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
+            let fill = if matches!(**self.selected_brush(), Brush::Null) {
+                css_color_from_color_ref(&self.context_current.text_bk_color)
+            } else {
+                self.resolve_fill()
+            };
             let group =
-                self.with_aligned_text_background(text, &text_content, &point);
+                self.with_text_background(text, &text_content, &point, fill);
             self.push_element(record_number, group)?;
         } else {
             self.push_element(record_number, text)?;
@@ -2454,33 +2450,28 @@ impl crate::converter::Player for SVGPlayer {
         let text_content = record.into_utf8(font_charset).map_err(|err| {
             PlayError::InvalidRecord { cause: err.to_string() }
         })?;
-        let font_size =
-            self.context_current.object_selected.font.svg_font_size();
-        let point = self.convert_point_for_text(record.x_start, record.y_start);
-        let point = self.context_current.shift_to_baseline(
-            &point,
-            font_size,
-            font_charset,
-        );
+        let reference = self.text_reference(record.x_start, record.y_start);
+        let point = self.text_baseline(&reference);
 
-        let text = self.text_element(&point).add(Node::new_text(&text_content));
+        let mut text = self
+            .text_element(&point)
+            .set_string("text-anchor", self.context_current.text_anchor())
+            .add(Node::new_text(&text_content));
         let mut styles = self.context_current.object_selected.font.styles();
 
         styles.extend(self.context_current.text_spacing_styles());
 
-        let text = text.set_string("style", styles.join(""));
+        if !styles.is_empty() {
+            text = text.set_string("style", styles.join(""));
+        }
+
+        self.advance_drawing_position(&text_content, &[], &reference);
 
         if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
-            let bg_color =
+            let fill =
                 css_color_from_color_ref(&self.context_current.text_bk_color);
-            let group = Self::with_text_background(
-                text,
-                f32::from(point.x),
-                point.y,
-                Self::estimated_text_width(&text_content, font_size),
-                font_size,
-                bg_color,
-            );
+            let group =
+                self.with_text_background(text, &text_content, &point, fill);
             self.push_element(record_number, group)?;
         } else {
             self.push_element(record_number, text)?;
