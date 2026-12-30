@@ -40,31 +40,19 @@ impl core::fmt::Display for DisplayPoint<'_> {
 }
 
 impl crate::parser::Font {
-    /// The unit of the escapement and the orientation.
+    /// The unit of the escapement.
     const TENTHS_PER_DEGREE: f32 = 10.0;
 
     /// Sets the attributes for the font. `font_size` is given in SVG units,
     /// and the text turns around `point`.
     pub(crate) fn set_props(
         &self,
-        mut elem: Node,
+        elem: Node,
         point: &PointS,
         font_size: f32,
     ) -> Node {
-        // WMF orientation and escapement are in tenths of
-        // degrees. Convert to degrees using f32 to preserve
-        // sub-degree precision and avoid i16 overflow on
-        // subtraction.
-        if self.orientation != 0 {
-            let ori_deg = (f32::from(self.orientation)
-                - f32::from(self.escapement))
-                / Self::TENTHS_PER_DEGREE;
-
-            if ori_deg.abs() > f32::EPSILON {
-                elem = elem.set("rotate", -ori_deg);
-            }
-        }
-
+        // The orientation is left out. GDI plays metafiles in the compatible
+        // graphics mode, where the escapement also turns the characters.
         self.set_rotation(elem, point)
             .set_string("font-family", self.svg_font_family())
             .set("font-size", font_size)

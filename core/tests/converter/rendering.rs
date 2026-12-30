@@ -1290,7 +1290,7 @@ fn texts() {
             &[],
             plain(),
             Ok(
-                r##"<svg viewBox="0 0 71 61" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" rotate="-44.5" text-anchor="start" transform="rotate(-45.5, 71 61)" x="71" y="61">a&lt;b</text></svg>"##,
+                r##"<svg viewBox="0 0 71 61" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" transform="rotate(-45.5, 71 61)" x="71" y="61">a&lt;b</text></svg>"##,
             ),
         ),
         case(
