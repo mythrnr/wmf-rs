@@ -236,29 +236,12 @@ impl DeviceContext {
     /// value, which then offsets the text vertically. Moving the text
     /// to the baseline and emitting no `dominant-baseline`
     /// attribute keeps placement consistent across renderers.
-    ///
-    /// Ascent and descent fractions of the em differ by script, so
-    /// the charset selects the ratio: Latin/European (ANSI etc.)
-    /// uses ascent ≈ 0.8em and descent ≈ 0.2em; CJK (Shift-JIS,
-    /// Big5, GB2312, Hangul, Johab) glyphs fill nearly the whole em
-    /// above the baseline, so ascent ≈ 1.0em and descent ≈ 0em.
-    ///
-    /// Real metrics depend on the font, which the WMF stream does
-    /// not embed; these averages are accurate enough to keep text
-    /// inside its WMF bounding rectangle for both scripts.
     pub fn baseline_offset(
         &self,
         font_size: f32,
         charset: CharacterSet,
     ) -> f32 {
-        let (ascent_ratio, descent_ratio) = match charset {
-            CharacterSet::SHIFTJIS_CHARSET
-            | CharacterSet::HANGUL_CHARSET
-            | CharacterSet::JOHAB_CHARSET
-            | CharacterSet::GB2312_CHARSET
-            | CharacterSet::CHINESEBIG5_CHARSET => (1.0_f32, 0.0_f32),
-            _ => (0.8_f32, 0.2_f32),
-        };
+        let (ascent_ratio, descent_ratio) = Self::font_metrics(charset);
 
         match self.text_align_vertical {
             // The reference point is on the top edge → down by ascent.
@@ -267,6 +250,28 @@ impl DeviceContext {
             VerticalTextAlignmentMode::VTA_BOTTOM => -font_size * descent_ratio,
             // VTA_BASELINE: it already is on the baseline.
             _ => 0.0,
+        }
+    }
+
+    /// Returns the ascent and the descent as fractions of the em.
+    ///
+    /// They differ by script, so the charset selects the ratio:
+    /// Latin/European (ANSI etc.) uses ascent ≈ 0.8em and descent
+    /// ≈ 0.2em; CJK (Shift-JIS, Big5, GB2312, Hangul, Johab) glyphs
+    /// fill nearly the whole em above the baseline, so ascent ≈ 1.0em
+    /// and descent ≈ 0em.
+    ///
+    /// Real metrics depend on the font, which the WMF stream does
+    /// not embed; these averages are accurate enough to keep text
+    /// inside its WMF bounding rectangle for both scripts.
+    pub fn font_metrics(charset: CharacterSet) -> (f32, f32) {
+        match charset {
+            CharacterSet::SHIFTJIS_CHARSET
+            | CharacterSet::HANGUL_CHARSET
+            | CharacterSet::JOHAB_CHARSET
+            | CharacterSet::GB2312_CHARSET
+            | CharacterSet::CHINESEBIG5_CHARSET => (1.0, 0.0),
+            _ => (0.8, 0.2),
         }
     }
 

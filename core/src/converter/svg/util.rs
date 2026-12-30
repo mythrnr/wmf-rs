@@ -40,6 +40,9 @@ impl core::fmt::Display for DisplayPoint<'_> {
 }
 
 impl crate::parser::Font {
+    /// The unit of the escapement and the orientation.
+    const TENTHS_PER_DEGREE: f32 = 10.0;
+
     /// Sets the attributes for the font. `font_size` is given in SVG units,
     /// and the text turns around `point`.
     pub(crate) fn set_props(
@@ -48,8 +51,6 @@ impl crate::parser::Font {
         point: &PointS,
         font_size: f32,
     ) -> Node {
-        const TENTHS_PER_DEGREE: f32 = 10.0;
-
         // WMF orientation and escapement are in tenths of
         // degrees. Convert to degrees using f32 to preserve
         // sub-degree precision and avoid i16 overflow on
@@ -57,25 +58,31 @@ impl crate::parser::Font {
         if self.orientation != 0 {
             let ori_deg = (f32::from(self.orientation)
                 - f32::from(self.escapement))
-                / TENTHS_PER_DEGREE;
+                / Self::TENTHS_PER_DEGREE;
 
             if ori_deg.abs() > f32::EPSILON {
                 elem = elem.set("rotate", -ori_deg);
             }
         }
 
-        if self.escapement != 0 {
-            let esc_deg = f32::from(self.escapement) / TENTHS_PER_DEGREE;
-
-            elem = elem.set_string(
-                "transform",
-                format!("rotate({}, {} {})", -esc_deg, point.x, point.y,),
-            );
-        }
-
-        elem.set_string("font-family", self.svg_font_family())
+        self.set_rotation(elem, point)
+            .set_string("font-family", self.svg_font_family())
             .set("font-size", font_size)
             .set_string("font-weight", Self::svg_font_weight(self.weight))
+    }
+
+    /// Turns `elem` around `point` into the direction of the text.
+    pub(crate) fn set_rotation(&self, elem: Node, point: &PointS) -> Node {
+        if self.escapement == 0 {
+            return elem;
+        }
+
+        let degrees = f32::from(self.escapement) / Self::TENTHS_PER_DEGREE;
+
+        elem.set_string(
+            "transform",
+            format!("rotate({}, {} {})", -degrees, point.x, point.y),
+        )
     }
 
     /// Returns the CSS declarations for what has no attribute.
@@ -102,9 +109,7 @@ impl crate::parser::Font {
 
     /// Returns the direction in which the text runs. The y-axis points down.
     pub(crate) fn svg_direction(&self) -> (f32, f32) {
-        const TENTHS_PER_DEGREE: f32 = 10.0;
-
-        let (sin, cos) = (f32::from(self.escapement) / TENTHS_PER_DEGREE)
+        let (sin, cos) = (f32::from(self.escapement) / Self::TENTHS_PER_DEGREE)
             .to_radians()
             .sin_cos();
 

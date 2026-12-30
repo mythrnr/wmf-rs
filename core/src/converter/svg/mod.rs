@@ -437,6 +437,69 @@ impl SVGPlayer {
         Ok(self.document.fill(brush))
     }
 
+    /// Draws `text`, which has the given width and is aligned at `point`, with
+    /// its background. `opaque` is filled behind it, and the text is clipped
+    /// to `clip`. Both rectangles are given in logical coordinates.
+    fn push_text(
+        &mut self,
+        record_number: usize,
+        text: Node,
+        width: f32,
+        point: &PointS,
+        opaque: Option<&Rect>,
+        clip: Option<&Rect>,
+    ) -> Result<(), PlayError> {
+        // Only the outermost element receives the element id and the clip of
+        // the device context.
+        let mut element = text;
+
+        if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
+            element = Node::new("g")
+                .add(self.text_background(width, point))
+                .add(element);
+        }
+
+        if let Some(clip) = clip {
+            let shape = Self::rect_node(
+                &self.context_current.rect_to_absolute_rect(clip),
+            );
+            let id = self
+                .document
+                .define_with_id("clip_text", Node::new("clipPath").add(shape));
+            element = Node::new("g").add(
+                Node::new("g")
+                    .set_string("clip-path", url_string(&id))
+                    .add(element),
+            );
+        }
+
+        if let Some(opaque) = opaque {
+            let opaque = self.context_current.rect_to_absolute_rect(opaque);
+            self.extend_window_by(&opaque);
+
+            let fill =
+                css_color_from_color_ref(&self.context_current.text_bk_color);
+            element = Node::new("g")
+                .add(
+                    Self::rect_node(&opaque)
+                        .set_string("fill", fill)
+                        .set_string("stroke", "none"),
+                )
+                .add(element);
+        }
+
+        self.push_element(record_number, element)
+    }
+
+    /// Returns a rectangle, given in SVG units, without a color.
+    fn rect_node(rect: &Rect) -> Node {
+        Node::new("rect")
+            .set("x", rect.left)
+            .set("y", rect.top)
+            .set("width", i32::from(rect.right) - i32::from(rect.left))
+            .set("height", i32::from(rect.bottom) - i32::from(rect.top))
+    }
+
     fn run_raster_operator(
         &mut self,
         record_number: usize,
@@ -486,11 +549,7 @@ impl SVGPlayer {
         record_number: usize,
         rect: Rect,
     ) -> Result<(), PlayError> {
-        let shape = Node::new("rect")
-            .set("x", rect.left)
-            .set("y", rect.top)
-            .set("width", i32::from(rect.right) - i32::from(rect.left))
-            .set("height", i32::from(rect.bottom) - i32::from(rect.top));
+        let shape = Self::rect_node(&rect);
         let within = self
             .context_current
             .clip
@@ -506,22 +565,6 @@ impl SVGPlayer {
         )
     }
 
-    /// Returns the style that clips a text to `rect`.
-    fn shape_inside_style(&mut self, rect: &Rect) -> String {
-        let tl = self.convert_point(rect.left, rect.top);
-        let tr = self.convert_point(rect.right, rect.top);
-        let bl = self.convert_point(rect.left, rect.bottom);
-        let br = self.convert_point(rect.right, rect.bottom);
-
-        format!(
-            "shape-inside: polygon({} {} {} {});",
-            DisplayPoint(&tl),
-            DisplayPoint(&bl),
-            DisplayPoint(&br),
-            DisplayPoint(&tr),
-        )
-    }
-
     /// Returns a path that is drawn with the selected pen and not filled.
     fn stroked_path(&self, data: Data) -> Node {
         let path = Node::new("path")
@@ -529,6 +572,30 @@ impl SVGPlayer {
             .set_string("d", String::from(data));
 
         Stroke::from(self.selected_pen()).set_props(path)
+    }
+
+    /// Returns the rectangle behind a text that has the given width and is
+    /// aligned at `point`.
+    fn text_background(&self, width: f32, point: &PointS) -> Node {
+        let font = &self.context_current.object_selected.font;
+        let height = self.font_size();
+        let (ascent_ratio, _) =
+            crate::converter::svg::device_context::DeviceContext::font_metrics(
+                font.charset,
+            );
+        let y = f32::from(point.y) - height * ascent_ratio;
+        let background = Node::new("rect")
+            .set("x", round_to_hundredths(self.text_start(width, point)))
+            .set("y", round_to_hundredths(y))
+            .set("width", round_to_hundredths(width))
+            .set("height", height)
+            .set_string(
+                "fill",
+                css_color_from_color_ref(&self.context_current.text_bk_color),
+            )
+            .set_string("stroke", "none");
+
+        font.set_rotation(background, point)
     }
 
     /// Returns where the baseline of a text begins, ends or has its center,
@@ -618,28 +685,6 @@ impl SVGPlayer {
         } else {
             VerticalTextAlignmentMode::VTA_TOP
         }
-    }
-
-    /// Draws a rectangle that is filled with `fill` behind `text`, which has
-    /// the given width and is aligned at `point`.
-    fn with_text_background(
-        &self,
-        text: Node,
-        width: f32,
-        point: &PointS,
-        fill: String,
-    ) -> Node {
-        let height = self.font_size();
-        let background = Node::new("rect")
-            .set("x", round_to_hundredths(self.text_start(width, point)))
-            .set("y", round_to_hundredths(f32::from(point.y) - height))
-            .set("width", round_to_hundredths(width))
-            .set("height", height)
-            .set_string("fill", fill)
-            .set_string("stroke", "none");
-
-        // Only the group receives the element id.
-        Node::new("g").add(background).add(text)
     }
 }
 
@@ -1145,14 +1190,6 @@ impl crate::converter::Player for SVGPlayer {
         } else {
             (self.context_current.text_anchor(), f32::from(point.x))
         };
-        let shape_inside = record
-            .rectangle
-            .as_ref()
-            .filter(|_| {
-                record.fw_opts.contains(&ExtTextOutOptions::ETO_CLIPPED)
-            })
-            .map(|rect| self.shape_inside_style(rect));
-
         let mut text = Self::add_text(
             self.text_element(x, &point).set_string("text-anchor", text_anchor),
             &text_content,
@@ -1164,10 +1201,6 @@ impl crate::converter::Player for SVGPlayer {
 
         let mut styles = self.context_current.object_selected.font.styles();
 
-        if let Some(shape_inside) = shape_inside {
-            styles.push(shape_inside);
-        }
-
         styles.extend(self.context_current.text_spacing_styles());
 
         if !styles.is_empty() {
@@ -1176,17 +1209,21 @@ impl crate::converter::Player for SVGPlayer {
 
         self.advance_drawing_position(width, &reference);
 
-        if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
-            let fill = if matches!(**self.selected_brush(), Brush::Null) {
-                css_color_from_color_ref(&self.context_current.text_bk_color)
-            } else {
-                self.resolve_fill()
-            };
-            let group = self.with_text_background(text, width, &point, fill);
-            self.push_element(record_number, group)?;
-        } else {
-            self.push_element(record_number, text)?;
-        }
+        let rectangle_for = |option| {
+            record
+                .rectangle
+                .as_ref()
+                .filter(|_| record.fw_opts.contains(&option))
+        };
+
+        self.push_text(
+            record_number,
+            text,
+            width,
+            &point,
+            rectangle_for(ExtTextOutOptions::ETO_OPAQUE),
+            rectangle_for(ExtTextOutOptions::ETO_CLIPPED),
+        )?;
 
         Ok(self)
     }
@@ -2492,14 +2529,7 @@ impl crate::converter::Player for SVGPlayer {
 
         self.advance_drawing_position(width, &reference);
 
-        if self.context_current.bk_mode == crate::parser::MixMode::OPAQUE {
-            let fill =
-                css_color_from_color_ref(&self.context_current.text_bk_color);
-            let group = self.with_text_background(text, width, &point, fill);
-            self.push_element(record_number, group)?;
-        } else {
-            self.push_element(record_number, text)?;
-        }
+        self.push_text(record_number, text, width, &point, None, None)?;
 
         Ok(self)
     }
