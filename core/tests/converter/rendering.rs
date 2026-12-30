@@ -743,7 +743,7 @@ fn clipping_and_mapping() {
             "Intersect",
             vec![record(RecordType::META_INTERSECTCLIPRECT, &[4, 3, 2, 1])],
             Ok(
-                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip1"><rect height="2" width="2" x="1" y="2"></rect></clipPath></defs><path clip-path="url(#clip1)" d="M 0 0 L 80 70" fill="none" id="elem2" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse clip-path="url(#clip1)" cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem3" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
@@ -760,7 +760,7 @@ fn clipping_and_mapping() {
                 record(RecordType::META_OFFSETCLIPRGN, &[5, 6]),
             ],
             Ok(
-                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip2"><rect height="2" width="2" x="7" y="7"></rect></clipPath></defs><path clip-path="url(#clip2)" d="M 0 0 L 80 70" fill="none" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse clip-path="url(#clip2)" cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem4" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
+                r##"<svg viewBox="0 0 80 70" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="clip1"><rect height="2" width="2" x="1" y="2"></rect></clipPath><clipPath id="clip2"><rect height="2" width="2" x="7" y="7"></rect></clipPath></defs><path clip-path="url(#clip2)" d="M 0 0 L 80 70" fill="none" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></path><ellipse clip-path="url(#clip2)" cx="20" cy="30" fill="none" fill-rule="evenodd" id="elem4" rx="10" ry="10" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1"></ellipse></svg>"##,
             ),
         ),
         case(
@@ -1351,6 +1351,194 @@ fn texts() {
     ]);
 }
 
+/// Draws a line with a region in slot 0 and nothing in slot 1, and compares
+/// the `clipPath` elements and the one that the line refers to.
+#[test]
+fn clips_are_combined() {
+    use RecordType::{
+        META_EXCLUDECLIPRECT, META_INTERSECTCLIPRECT, META_OFFSETCLIPRGN,
+        META_RESTOREDC, META_SAVEDC, META_SELECTCLIPREGION,
+        META_SETVIEWPORTEXT, META_SETWINDOWEXT,
+    };
+
+    struct ClipCase {
+        desc: &'static str,
+        records: Vec<Vec<u8>>,
+        definitions: &'static str,
+        used: Option<&'static str>,
+    }
+
+    // Bottom, Right, Top, Left
+    let intersect = |l, t, r, b| record(META_INTERSECTCLIPRECT, &[b, r, t, l]);
+    let exclude = |l, t, r, b| record(META_EXCLUDECLIPRECT, &[b, r, t, l]);
+    let doubled = || {
+        [
+            record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+            record(META_SETWINDOWEXT, &[100, 100]),
+            record(META_SETVIEWPORTEXT, &[200, 200]),
+        ]
+        .concat()
+    };
+
+    let cases = [
+        ClipCase {
+            desc: "Rectangles that overlap",
+            records: vec![intersect(10, 20, 50, 60), intersect(30, 0, 70, 40)],
+            definitions: r#"<clipPath id="clip2"><rect height="40" width="40" x="10" y="20"></rect></clipPath><clipPath id="clip3"><rect height="20" width="20" x="30" y="20"></rect></clipPath>"#,
+            used: Some("clip3"),
+        },
+        ClipCase {
+            desc: "Rectangles without a common area hide everything",
+            records: vec![intersect(0, 0, 10, 10), intersect(20, 30, 40, 50)],
+            definitions: r#"<clipPath id="clip2"><rect height="10" width="10" x="0" y="0"></rect></clipPath><clipPath id="clip3"><rect height="0" width="0" x="20" y="30"></rect></clipPath>"#,
+            used: Some("clip3"),
+        },
+        ClipCase {
+            desc: "Inverted corners",
+            records: vec![intersect(50, 60, 10, 20)],
+            definitions: r#"<clipPath id="clip2"><rect height="40" width="40" x="10" y="20"></rect></clipPath>"#,
+            used: Some("clip2"),
+        },
+        ClipCase {
+            desc: "The largest rectangle",
+            records: vec![intersect(i16::MIN, i16::MIN, i16::MAX, i16::MAX)],
+            definitions: r#"<clipPath id="clip2"><rect height="65535" width="65535" x="-32768" y="-32768"></rect></clipPath>"#,
+            used: Some("clip2"),
+        },
+        ClipCase {
+            desc: "Exclusion from a rectangle",
+            records: vec![intersect(0, 0, 50, 50), exclude(10, 20, 30, 40)],
+            definitions: r#"<clipPath id="clip2"><rect height="50" width="50" x="0" y="0"></rect></clipPath><clipPath clip-path="url(#clip2)" id="clip_excl3"><path clip-rule="evenodd" d="M-32768,-32768 H32767 V32767 H-32768 Z M10,20 L30,20 L30,40 L10,40 Z"></path></clipPath>"#,
+            used: Some("clip_excl3"),
+        },
+        ClipCase {
+            desc: "A rectangle keeps earlier exclusions",
+            records: vec![exclude(10, 20, 30, 40), intersect(0, 0, 50, 50)],
+            definitions: r#"<clipPath id="clip_excl2"><path clip-rule="evenodd" d="M-32768,-32768 H32767 V32767 H-32768 Z M10,20 L30,20 L30,40 L10,40 Z"></path></clipPath><clipPath clip-path="url(#clip_excl2)" id="clip3"><rect height="50" width="50" x="0" y="0"></rect></clipPath>"#,
+            used: Some("clip3"),
+        },
+        ClipCase {
+            desc: "An exclusion within the one before is not repeated",
+            records: vec![exclude(10, 20, 30, 40), exclude(10, 25, 30, 40)],
+            definitions: r#"<clipPath id="clip_excl2"><path clip-rule="evenodd" d="M-32768,-32768 H32767 V32767 H-32768 Z M10,20 L30,20 L30,40 L10,40 Z"></path></clipPath>"#,
+            used: Some("clip_excl2"),
+        },
+        ClipCase {
+            desc: "A region replaces the clip",
+            records: vec![
+                exclude(10, 20, 30, 40),
+                intersect(5, 5, 10, 10),
+                record(META_SELECTCLIPREGION, &[0]),
+                intersect(0, 0, 20, 20),
+            ],
+            definitions: r#"<clipPath id="clip_excl2"><path clip-rule="evenodd" d="M-32768,-32768 H32767 V32767 H-32768 Z M10,20 L30,20 L30,40 L10,40 Z"></path></clipPath><clipPath clip-path="url(#clip_excl2)" id="clip3"><rect height="5" width="5" x="5" y="5"></rect></clipPath><clipPath id="clip4"><rect height="38" width="29" x="1" y="2"></rect></clipPath><clipPath id="clip5"><rect height="18" width="19" x="1" y="2"></rect></clipPath>"#,
+            used: Some("clip5"),
+        },
+        ClipCase {
+            desc: "No region removes the clip",
+            records: vec![
+                intersect(5, 5, 10, 10),
+                record(META_SELECTCLIPREGION, &[1]),
+            ],
+            definitions: r#"<clipPath id="clip2"><rect height="5" width="5" x="5" y="5"></rect></clipPath>"#,
+            used: None,
+        },
+        ClipCase {
+            desc: "The mapping applies to a region",
+            records: vec![doubled(), record(META_SELECTCLIPREGION, &[0])],
+            definitions: r#"<clipPath id="clip5"><rect height="76" width="58" x="2" y="4"></rect></clipPath>"#,
+            used: Some("clip5"),
+        },
+        ClipCase {
+            desc: "A later mapping does not move the clip",
+            records: vec![
+                intersect(0, 0, 50, 50),
+                doubled(),
+                intersect(0, 0, 20, 100),
+            ],
+            definitions: r#"<clipPath id="clip2"><rect height="50" width="50" x="0" y="0"></rect></clipPath><clipPath id="clip6"><rect height="50" width="40" x="0" y="0"></rect></clipPath>"#,
+            used: Some("clip6"),
+        },
+        ClipCase {
+            desc: "The mapping applies to an offset",
+            records: vec![
+                doubled(),
+                intersect(0, 0, 10, 10),
+                record(META_OFFSETCLIPRGN, &[5, 6]),
+            ],
+            definitions: r#"<clipPath id="clip5"><rect height="20" width="20" x="0" y="0"></rect></clipPath><clipPath id="clip6"><rect height="20" width="20" x="12" y="10"></rect></clipPath>"#,
+            used: Some("clip6"),
+        },
+        ClipCase {
+            desc: "Restored to no clip",
+            records: vec![
+                record(META_SAVEDC, &[]),
+                record(META_SELECTCLIPREGION, &[0]),
+                record(META_RESTOREDC, &[-1]),
+            ],
+            definitions: r#"<clipPath id="clip3"><rect height="38" width="29" x="1" y="2"></rect></clipPath>"#,
+            used: None,
+        },
+        ClipCase {
+            desc: "Restored to the clip before",
+            records: vec![
+                intersect(0, 0, 50, 50),
+                record(META_SAVEDC, &[]),
+                intersect(0, 0, 10, 10),
+                record(META_RESTOREDC, &[-1]),
+            ],
+            definitions: r#"<clipPath id="clip2"><rect height="50" width="50" x="0" y="0"></rect></clipPath><clipPath id="clip4"><rect height="10" width="10" x="0" y="0"></rect></clipPath>"#,
+            used: Some("clip2"),
+        },
+    ];
+
+    for case in cases {
+        let mut records = vec![create_region(&[])];
+        records.extend(case.records);
+        records.push(record(RecordType::META_LINETO, &[9, 9]));
+
+        let data = super::wmf(2, &records);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let line = match case.used {
+            Some(id) => format!(r#"<path clip-path="url(#{id})" d="M 0 0 L"#),
+            None => r#"<path d="M 0 0 L"#.to_owned(),
+        };
+
+        assert!(
+            svg.contains(&format!("<defs>{}</defs>", case.definitions)),
+            "{}: {svg}",
+            case.desc,
+        );
+        assert!(svg.contains(&line), "{}: {svg}", case.desc);
+    }
+}
+
+/// The clip must not turn with the text.
+#[test]
+fn rotated_text_is_clipped_in_a_group() {
+    let font = FontParams { escapement: 900, ..FONT };
+    let data = super::wmf(1, &[
+        create_font(&font),
+        select(0),
+        // Bottom, Right, Top, Left
+        record(RecordType::META_INTERSECTCLIPRECT, &[40, 30, 20, 10]),
+        text_out(b"a"),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    assert!(
+        svg.contains(
+            r##"<g clip-path="url(#clip3)" id="elem4"><text fill="#000000""##
+        ),
+        "{svg}",
+    );
+    assert_eq!(svg.matches("clip-path=").count(), 1, "{svg}");
+}
+
 /// The current position tells which of the contexts was restored.
 #[test]
 fn restore_selects_a_saved_context() {
@@ -1383,6 +1571,57 @@ fn restore_selects_a_saved_context() {
             svg.contains(&format!(" d=\"{expected}\"")),
             "{saved_dc}: {svg}"
         );
+    }
+}
+
+/// The brush, the pen and the font are part of the device context, even if
+/// they have been deleted from the object table in the meantime.
+#[test]
+fn restore_selects_the_saved_objects() {
+    let draw = || {
+        [record(RecordType::META_RECTANGLE, &[9, 9, 0, 0]), text_out(b"a")]
+            .concat()
+    };
+    let other_font = FontParams { facename: b"Courier\0", ..FONT };
+    let data = super::wmf(6, &[
+        create_brush(0, 0),
+        create_pen(0, 3),
+        create_font(&FONT),
+        super::create_brush(super::RED),
+        create_pen(0, 7),
+        create_font(&other_font),
+        select(0),
+        select(1),
+        select(2),
+        record(RecordType::META_SAVEDC, &[]),
+        select(3),
+        select(4),
+        select(5),
+        draw(),
+        record(RecordType::META_DELETEOBJECT, &[0]),
+        record(RecordType::META_RESTOREDC, &[-1]),
+        draw(),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+    let elements: Vec<&str> =
+        svg.split_inclusive('>').filter(|tag| tag.contains("id=")).collect();
+    let [changed_rect, changed_text, restored_rect, restored_text] =
+        elements[..]
+    else {
+        panic!("unexpected elements: {svg}");
+    };
+
+    for (element, parts) in [
+        (changed_rect, [r##"fill="#FF0000""##, r#"stroke-width="7""#]),
+        (changed_text, ["Courier", "font-size"]),
+        (restored_rect, [r##"fill="#123456""##, r#"stroke-width="3""#]),
+        (restored_text, ["Arial", "font-size"]),
+    ] {
+        for part in parts {
+            assert!(element.contains(part), "{part}: {element}");
+        }
     }
 }
 

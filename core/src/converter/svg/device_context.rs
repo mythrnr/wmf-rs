@@ -6,12 +6,60 @@ use crate::{
     },
 };
 
+/// The clipping region. Its rectangles are in SVG units, because changing the
+/// mapping does not move a region that has been set.
+#[derive(Clone, Debug, Default)]
+pub struct Clip {
+    /// The `clipPath` that was defined for the latest excluded rectangle, and
+    /// that rectangle.
+    pub exclusion: Option<(String, Rect)>,
+    /// The `clipPath` of the whole region.
+    pub id: Option<String>,
+    /// What the region is limited to, apart from excluded rectangles.
+    pub rect: Option<Rect>,
+}
+
+impl Clip {
+    fn contains(outer: &Rect, inner: &Rect) -> bool {
+        outer.left <= inner.left
+            && outer.top <= inner.top
+            && inner.right <= outer.right
+            && inner.bottom <= outer.bottom
+    }
+
+    /// Returns what `rect` and the limit of the region have in common. It has
+    /// no width or height if that is nothing.
+    pub fn intersection(&self, rect: Rect) -> Rect {
+        let Some(ref limit) = self.rect else {
+            return rect;
+        };
+
+        let left = limit.left.max(rect.left);
+        let top = limit.top.max(rect.top);
+
+        Rect {
+            left,
+            top,
+            right: limit.right.min(rect.right).max(left),
+            bottom: limit.bottom.min(rect.bottom).max(top),
+        }
+    }
+
+    /// Returns whether the latest excluded rectangle covers `rect`.
+    pub fn is_excluded(&self, rect: &Rect) -> bool {
+        self.exclusion
+            .as_ref()
+            .is_some_and(|(_, excluded)| Self::contains(excluded, rect))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DeviceContext {
     pub bk_mode: crate::parser::MixMode,
-    pub clipping_region: Option<Rect>,
+    pub clip: Clip,
     draw_mode: Option<BinaryRasterOperation>,
     pub drawing_position: PointS,
+    pub object_selected: crate::converter::SelectedGraphicsObject,
     poly_fill_mode: PolyFillMode,
     stretch_mode: StretchMode,
     pub text_align_horizontal: crate::parser::TextAlignmentMode,
@@ -33,9 +81,11 @@ impl Default for DeviceContext {
     fn default() -> Self {
         Self {
             bk_mode: crate::parser::MixMode::TRANSPARENT,
-            clipping_region: None,
+            clip: Clip::default(),
             draw_mode: None,
             drawing_position: PointS { x: 0, y: 0 },
+            object_selected: crate::converter::SelectedGraphicsObject::default(
+            ),
             poly_fill_mode: PolyFillMode::ALTERNATE,
             stretch_mode: StretchMode::BLACKONWHITE,
             text_align_horizontal: crate::parser::TextAlignmentMode::TA_LEFT,
@@ -67,16 +117,6 @@ impl DeviceContext {
         if self.window.max_y < p.y {
             self.window.max_y = p.y;
         }
-    }
-
-    pub fn intersect_clipping_region(&mut self, clipping_region: Rect) {
-        self.clipping_region = if let Some(ref existing) = self.clipping_region
-        {
-            existing.overlap(&clipping_region).unwrap_or(clipping_region)
-        } else {
-            clipping_region
-        }
-        .into();
     }
 
     pub fn offset_viewport_origin(&mut self, x: i16, y: i16) {
@@ -213,6 +253,25 @@ impl DeviceContext {
         match self.poly_fill_mode {
             PolyFillMode::ALTERNATE => "evenodd",
             PolyFillMode::WINDING => "nonzero",
+        }
+    }
+
+    /// Returns `rect`, given in logical coordinates, in SVG units. Unlike the
+    /// coordinates of what is drawn, those of a clip do not extend the window.
+    pub fn rect_to_absolute_rect(&self, rect: &Rect) -> Rect {
+        let p1 = self
+            .point_s_to_absolute_point(&PointS { x: rect.left, y: rect.top });
+        let p2 = self.point_s_to_absolute_point(&PointS {
+            x: rect.right,
+            y: rect.bottom,
+        });
+
+        // The axes may be inverted.
+        Rect {
+            left: p1.x.min(p2.x),
+            top: p1.y.min(p2.y),
+            right: p1.x.max(p2.x),
+            bottom: p1.y.max(p2.y),
         }
     }
 
