@@ -514,7 +514,7 @@ fn pens() {
             0x0001,
             -1,
             Ok(
-                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="-1"></path></svg>"##,
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="4 2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="1"></path></svg>"##,
             ),
         ),
         case(
@@ -522,7 +522,7 @@ fn pens() {
             0x0001,
             i16::MAX,
             Ok(
-                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="32767 32767" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="32767"></path></svg>"##,
+                r##"<svg viewBox="0 0 20 10" xmlns="http://www.w3.org/2000/svg"><path d="M 0 0 L 20 10" fill="none" id="elem3" stroke="#123456" stroke-dasharray="131068 65534" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1.00" stroke-width="32767"></path></svg>"##,
             ),
         ),
     ]);
@@ -2129,6 +2129,77 @@ fn bitmaps_follow_the_mapping() {
         r#"viewBox="0 0 60 40""#,
     ] {
         assert!(svg.contains(part), "{part}: {svg}");
+    }
+}
+
+/// The scale is that of the x-axis. A line is at least one pixel wide.
+#[test]
+fn pens_are_scaled() {
+    const PS_SOLID: i16 = 0;
+    const PS_DASHDOT: i16 = 3;
+
+    for (desc, viewport, style, width, expected) in [
+        ("Enlarged", 300, PS_SOLID, 10, [
+            r#"stroke-dasharray="none""#,
+            r#"stroke-width="30""#,
+        ]),
+        ("Enlarged and dashed", 250, PS_DASHDOT, 1, [
+            r#"stroke-dasharray="10 5 2.5 5""#,
+            r#"stroke-width="2.5""#,
+        ]),
+        ("Reduced", 25, PS_SOLID, 10, [
+            r#"stroke-dasharray="none""#,
+            r#"stroke-width="2.5""#,
+        ]),
+        ("Reduced below a pixel", 25, PS_DASHDOT, 2, [
+            r#"stroke-dasharray="4 2 1 2""#,
+            r#"stroke-width="1""#,
+        ]),
+        ("Without a width", 300, PS_SOLID, 0, [
+            r#"stroke-dasharray="none""#,
+            r#"stroke-width="1""#,
+        ]),
+        ("Negative", 300, PS_SOLID, -10, [
+            r#"stroke-dasharray="none""#,
+            r#"stroke-width="30""#,
+        ]),
+    ] {
+        let data = super::wmf(1, &[
+            record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+            record(RecordType::META_SETWINDOWEXT, &[100, 100]),
+            record(RecordType::META_SETVIEWPORTEXT, &[100, viewport]),
+            create_pen(style, width),
+            select(0),
+            record(RecordType::META_LINETO, &[9, 9]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        for part in expected {
+            assert!(svg.contains(part), "{desc}: {part}: {svg}");
+        }
+    }
+}
+
+/// The frame is as wide as the larger side of the brush.
+#[test]
+fn frames_are_scaled() {
+    for (height, width, expected) in [(2, 3, "9"), (6, 3, "12")] {
+        let data = super::wmf(2, &[
+            record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+            record(RecordType::META_SETWINDOWEXT, &[100, 100]),
+            record(RecordType::META_SETVIEWPORTEXT, &[200, 300]),
+            create_brush(0, 0),
+            create_region(&[]),
+            record(RecordType::META_FRAMEREGION, &[1, 0, height, width]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let part = format!(r#"stroke-width="{expected}""#);
+
+        assert!(svg.contains(&part), "{part}: {svg}");
     }
 }
 

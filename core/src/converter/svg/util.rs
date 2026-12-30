@@ -157,7 +157,7 @@ pub struct Stroke {
     /// sets the color of the line around an element
     color: crate::parser::ColorRef,
     /// sets the width of the line around an element
-    width: i16,
+    width: f32,
     /// sets the opacity of the line around an element
     opacity: f32,
     /// sets the shape of the end-lines for a line or open path
@@ -173,7 +173,7 @@ impl Default for Stroke {
         Self {
             none: false,
             color: crate::parser::ColorRef::black(),
-            width: 1,
+            width: 1.0,
             opacity: 1_f32,
             line_cap: "butt",
             dash_array: "none".into(),
@@ -182,8 +182,10 @@ impl Default for Stroke {
     }
 }
 
-impl From<&crate::parser::Pen> for Stroke {
-    fn from(v: &crate::parser::Pen) -> Self {
+impl Stroke {
+    /// Creates the stroke of a pen, whose width is given in logical units.
+    /// `scale` is the size of a logical unit in SVG units.
+    pub fn new(v: &crate::parser::Pen, scale: f32) -> Self {
         if v.style.style == crate::parser::PenStyle::PS_NULL {
             return Self { none: true, ..Default::default() };
         }
@@ -210,15 +212,16 @@ impl From<&crate::parser::Pen> for Stroke {
             _ => {}
         }
 
+        // A pen is at least one pixel wide, and one of width 0 is
+        // so at any scale.
+        let width = (f32::from(v.width.x).abs() * scale).max(1.0);
+
         // Dash pattern ratios relative to pen width, based on
         // typical Windows GDI behavior:
         //   dash = 4w, dot = w, gap = 2w
-        // Use at least 1 for the effective width so that
-        // cosmetic pens (width 0) produce valid patterns.
-        let w = i16::max(v.width.x, 1);
-        let dash = w.saturating_mul(4);
-        let dot = w;
-        let gap = w.saturating_mul(2);
+        let dash = round_to_hundredths(width * 4.0);
+        let dot = round_to_hundredths(width);
+        let gap = round_to_hundredths(width * 2.0);
 
         match v.style.style {
             crate::parser::PenStyle::PS_DASH => {
@@ -241,7 +244,7 @@ impl From<&crate::parser::Pen> for Stroke {
         }
 
         stroke.color = v.color_ref.clone();
-        stroke.width = if v.width.x == 0 { 1 } else { v.width.x };
+        stroke.width = dot;
         stroke
     }
 }

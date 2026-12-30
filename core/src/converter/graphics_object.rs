@@ -124,7 +124,9 @@ impl Default for SelectedGraphicsObject {
                     line_join: crate::parser::PenStyle::PS_JOIN_MITER,
                     typ: crate::parser::PenStyle::PS_SOLID,
                 },
-                width: crate::parser::PointS { x: 1, y: 0 },
+                // Like the stock pen of GDI, which is one pixel wide at any
+                // scale
+                width: crate::parser::PointS { x: 0, y: 0 },
                 color_ref: crate::parser::ColorRef::black(),
             },
         }

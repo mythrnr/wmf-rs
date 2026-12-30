@@ -308,7 +308,7 @@ impl SVGPlayer {
             .set_string("fill", fill)
             .set_string("fill-rule", self.context_current.poly_fill_rule());
 
-        Stroke::from(self.selected_pen()).set_props(shape)
+        self.stroke().set_props(shape)
     }
 
     /// Returns the size of the selected font in SVG units. The sign of the
@@ -600,13 +600,20 @@ impl SVGPlayer {
         )
     }
 
+    /// Returns the stroke of the selected pen.
+    fn stroke(&self) -> Stroke {
+        let (scale, _) = self.context_current.scale();
+
+        Stroke::new(self.selected_pen(), scale)
+    }
+
     /// Returns a path that is drawn with the selected pen and not filled.
     fn stroked_path(&self, data: Data) -> Node {
         let path = Node::new("path")
             .set_string("fill", "none")
             .set_string("d", String::from(data));
 
-        Stroke::from(self.selected_pen()).set_props(path)
+        self.stroke().set_props(path)
     }
 
     /// Returns the rectangle behind a text that has the given width and is
@@ -1324,6 +1331,10 @@ impl crate::converter::Player for SVGPlayer {
         let (x, y, width, height) =
             self.convert_rect(&region.bounding_rectangle);
 
+        let (scale_x, scale_y) = self.context_current.scale();
+        let frame_width = (f32::from(record.width).abs() * scale_x)
+            .max(f32::from(record.height).abs() * scale_y);
+
         let rect = Node::new("rect")
             .set("x", x)
             .set("y", y)
@@ -1331,10 +1342,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("height", height)
             .set_string("fill", "none")
             .set_string("stroke", fill)
-            .set(
-                "stroke-width",
-                record.width.unsigned_abs().max(record.height.unsigned_abs()),
-            );
+            .set("stroke-width", round_to_hundredths(frame_width));
 
         self.push_element(record_number, rect)?;
 
