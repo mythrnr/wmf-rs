@@ -214,7 +214,7 @@ impl DeviceContext {
         self.window.set_viewport_origin(x, y);
     }
 
-    pub fn set_window_ext(&mut self, x: i16, y: i16) {
+    pub fn set_window_ext(&mut self, x: f32, y: f32) {
         self.window.set_ext(x, y);
     }
 
@@ -523,7 +523,8 @@ impl Window {
         }
     }
 
-    fn set_ext(&mut self, x: i16, y: i16) {
+    /// The bounding box of a placeable metafile can be larger than an i16.
+    fn set_ext(&mut self, x: f32, y: f32) {
         // In fixed mapping modes, window extent does not affect
         // coordinate conversion (per MS-WMF spec). ViewBox
         // tracking is delegated to extend_window.
@@ -531,20 +532,20 @@ impl Window {
             return;
         }
 
-        self.flip_x = x < 0;
-        self.flip_y = y < 0;
+        self.flip_x = x < 0.0;
+        self.flip_y = y < 0.0;
 
-        let mag_x = i16::try_from(x.unsigned_abs()).unwrap_or(i16::MAX);
-        let mag_y = i16::try_from(y.unsigned_abs()).unwrap_or(i16::MAX);
+        let mag_x = x.abs();
+        let mag_y = y.abs();
 
         // Preserve any previously tracked larger extents to
         // avoid shrinking the viewBox and clipping already
         // rendered content.
-        self.max_x = self.max_x.max(mag_x);
-        self.max_y = self.max_y.max(mag_y);
+        self.max_x = self.max_x.max(mag_x as i16);
+        self.max_y = self.max_y.max(mag_y as i16);
 
-        self.current_ext_x = f32::from(mag_x);
-        self.current_ext_y = f32::from(mag_y);
+        self.current_ext_x = mag_x;
+        self.current_ext_y = mag_y;
 
         // META_SETWINDOWEXT sets an absolute extent, so reset
         // the scale accumulated by META_SCALEWINDOWEXT

@@ -202,7 +202,7 @@ impl SVGPlayer {
 
     /// Returns the position and the size of `rect`, given in logical
     /// coordinates, in SVG units.
-    fn convert_rect(&mut self, rect: &Rect) -> (i16, i16, i16, i16) {
+    fn convert_rect(&mut self, rect: &Rect) -> (i16, i16, i32, i32) {
         let p1 = self.convert_point(rect.left, rect.top);
         let p2 = self.convert_point(rect.right, rect.bottom);
 
@@ -308,12 +308,12 @@ impl SVGPlayer {
 
     /// Returns the position and the size of the rectangle between two corners,
     /// which can be any because the axes may be inverted.
-    fn normalized_rect(p1: &PointS, p2: &PointS) -> (i16, i16, i16, i16) {
+    fn normalized_rect(p1: &PointS, p2: &PointS) -> (i16, i16, i32, i32) {
         (
             p1.x.min(p2.x),
             p1.y.min(p2.y),
-            (p2.x - p1.x).abs(),
-            (p2.y - p1.y).abs(),
+            (i32::from(p2.x) - i32::from(p1.x)).abs(),
+            (i32::from(p2.y) - i32::from(p1.y)).abs(),
         )
     }
 
@@ -1279,7 +1279,10 @@ impl crate::converter::Player for SVGPlayer {
             .set("height", height)
             .set_string("fill", "none")
             .set_string("stroke", fill)
-            .set("stroke-width", record.width.abs().max(record.height.abs()));
+            .set(
+                "stroke-width",
+                record.width.unsigned_abs().max(record.height.unsigned_abs()),
+            );
 
         self.push_element(record_number, rect)?;
 
@@ -1318,7 +1321,10 @@ impl crate::converter::Player for SVGPlayer {
             let Rect { left, top, right, bottom } = placeable.bounding_box;
 
             self.context_current.set_window_origin(left, top);
-            self.context_current.set_window_ext(right - left, bottom - top);
+            self.context_current.set_window_ext(
+                f32::from(right) - f32::from(left),
+                f32::from(bottom) - f32::from(top),
+            );
         }
 
         self.object_table =
@@ -1528,8 +1534,8 @@ impl crate::converter::Player for SVGPlayer {
         let (x, y, width, height) = self.convert_rect(&Rect {
             left: record.x_left,
             top: record.y_left,
-            right: record.x_left + record.width,
-            bottom: record.y_left + record.height,
+            right: record.x_left.saturating_add(record.width),
+            bottom: record.y_left.saturating_add(record.height),
         });
 
         let rect = Node::new("rect")
@@ -2389,7 +2395,8 @@ impl crate::converter::Player for SVGPlayer {
             self.context_current.window.viewport_ext_y = Some(prev_ext_y);
         }
 
-        self.context_current.set_window_ext(record.x, record.y);
+        self.context_current
+            .set_window_ext(f32::from(record.x), f32::from(record.y));
 
         Ok(self)
     }

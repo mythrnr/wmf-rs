@@ -1912,6 +1912,94 @@ fn text_out_is_aligned() {
     }
 }
 
+/// The size of these rectangles does not fit into an i16.
+#[test]
+fn large_rectangles_have_a_positive_size() {
+    let (low, high) = (-20000, 20000);
+
+    for (desc, record_type, params, expected) in [
+        (
+            "Rectangle",
+            RecordType::META_RECTANGLE,
+            vec![high, high, low, low],
+            r#"height="40000" id="elem6""#,
+        ),
+        (
+            "Rectangle, all coordinates",
+            RecordType::META_RECTANGLE,
+            vec![i16::MAX, i16::MAX, i16::MIN, i16::MIN],
+            r#"height="65535" id="elem6""#,
+        ),
+        (
+            "Rounded rectangle",
+            RecordType::META_ROUNDRECT,
+            vec![8, 8, high, high, low, low],
+            r#"height="40000" id="elem6""#,
+        ),
+        // RasterOperation PATCOPY, Height, Width, YLeft, XLeft. The far
+        // corner is cut off at the largest coordinate.
+        (
+            "PATBLT",
+            RecordType::META_PATBLT,
+            vec![0x0021, 0x00F0, high, high, high, high],
+            r#"height="12767" id="elem6" stroke="none" width="12767" x="20000" y="20000""#,
+        ),
+        (
+            "PATBLT to the other side",
+            RecordType::META_PATBLT,
+            vec![0x0021, 0x00F0, low, low, low, low],
+            r#"height="12768" id="elem6" stroke="none" width="12768" x="-32768" y="-32768""#,
+        ),
+        // Region, Brush, Height, Width
+        (
+            "FRAMEREGION",
+            RecordType::META_FRAMEREGION,
+            vec![1, 0, 1, i16::MIN],
+            r#"stroke-width="32768""#,
+        ),
+    ] {
+        let data = super::wmf(2, &[
+            create_brush(0, 0),
+            create_region(&[]),
+            select(0),
+            record(RecordType::META_SETWINDOWORG, &[0, 0]),
+            record(RecordType::META_SETWINDOWEXT, &[i16::MAX, i16::MAX]),
+            record(record_type, &params),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(svg.contains(expected), "{desc}: {expected}: {svg}");
+    }
+}
+
+/// The bounding box is wider than an i16, so its right end is cut off, but it
+/// must not count as mirrored.
+#[test]
+fn large_bounding_boxes_are_not_mirrored() {
+    let bounds: [i16; 4] = [-20000, -10000, 20000, 10000];
+    let mut data = 0x9AC6_CDD7_u32.to_le_bytes().to_vec();
+    data.extend(words(&[0])); // HWmf
+    data.extend(words(&bounds));
+    data.extend(words(&[1440, 0, 0])); // Inch, Reserved
+    let checksum = data
+        .chunks_exact(2)
+        .fold(0, |sum, word| sum ^ u16::from_le_bytes([word[0], word[1]]));
+    data.extend(checksum.to_le_bytes());
+    data.extend(super::wmf(0, &[
+        // Bottom, Right, Top, Left
+        record(RecordType::META_RECTANGLE, &[-9000, -18000, -9500, -19000]),
+    ]));
+
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    assert!(svg.contains(r#"viewBox="0 0 32767 20000""#), "{svg}");
+    assert!(svg.contains(r#"width="1000" x="1000" y="500""#), "{svg}");
+}
+
 /// The clip must not turn with the text.
 #[test]
 fn rotated_text_is_clipped_in_a_group() {
