@@ -8,21 +8,37 @@ impl crate::parser::META_ESCAPE {
             discard_bytes, read_bytes_field, read_field,
         };
 
-        let byte_count = read_field(buf, &mut record_size)?;
-        let start = read_field(buf, &mut record_size)?;
+        let byte_count: u16 = read_field(buf, &mut record_size)?;
+        // ByteCount does not include the fields up to itself.
+        let data_start = record_size.consumed_bytes();
+        let start: u16 = read_field(buf, &mut record_size)?;
+        let min_start = record_size.consumed_bytes();
+
+        let color_table_end = data_start + usize::from(byte_count);
 
         crate::parser::ParseError::expect_le(
-            "start (vs byte_count)",
-            start,
-            byte_count,
+            "start (vs end of the record data)",
+            u32::from(start),
+            color_table_end as u32,
         )?;
 
-        discard_bytes(buf, &mut record_size, start as usize)?;
+        let Some(undefined_space_size) =
+            usize::from(start).checked_sub(min_start)
+        else {
+            return Err(crate::parser::ParseError::UnexpectedPattern {
+                cause: format!(
+                    "The start field must be at least {min_start}, got {start}",
+                )
+                .into(),
+            });
+        };
+
+        discard_bytes(buf, &mut record_size, undefined_space_size)?;
 
         let color_table_buffer = read_bytes_field(
             buf,
             &mut record_size,
-            (byte_count - start) as usize,
+            color_table_end - usize::from(start),
         )?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;

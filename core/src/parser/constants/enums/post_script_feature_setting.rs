@@ -13,7 +13,7 @@
     strum::FromRepr,
     strum::EnumIter,
 )]
-#[repr(u32)]
+#[repr(i32)]
 pub enum PostScriptFeatureSetting {
     /// Specifies the n-up printing (page layout) setting.
     FEATURESETTING_NUP = 0x00000000,
@@ -39,4 +39,4 @@ pub enum PostScriptFeatureSetting {
     FEATURESETTING_PRIVATE_END = 0x00001FFF,
 }
 
-crate::parser::constants::impl_parser!(PostScriptFeatureSetting, u32);
+crate::parser::constants::impl_parser!(PostScriptFeatureSetting, i32);

@@ -7,14 +7,15 @@ impl crate::parser::META_ESCAPE {
         use crate::parser::records::{read_bytes_field, read_field, read_with};
 
         let byte_count: u16 = read_field(buf, &mut record_size)?;
+        let size_start = record_size.consumed_bytes();
         let size: u32 = read_field(buf, &mut record_size)?;
         let version: u32 = read_field(buf, &mut record_size)?;
-        let points =
-            read_with(buf, &mut record_size, crate::parser::PointL::parse)?;
+        let points = [
+            read_with(buf, &mut record_size, crate::parser::PointL::parse)?,
+            read_with(buf, &mut record_size, crate::parser::PointL::parse)?,
+            read_with(buf, &mut record_size, crate::parser::PointL::parse)?,
+        ];
 
-        // byte_count is u16 in the wire format but `size` is u32.
-        // Widen byte_count for the bound check so both operands share
-        // the same width (and `width_bits` stays 32 for the diagnostic).
         crate::parser::ParseError::expect_le(
             "size (vs byte_count)",
             size,
@@ -22,12 +23,12 @@ impl crate::parser::META_ESCAPE {
         )?;
 
         // `size` includes itself, `version` and `points`.
-        let fields_length = 4 + 4 + size_of::<crate::parser::PointL>();
-        let Some(data_length) = (size as usize).checked_sub(fields_length)
+        let fixed_fields_size = record_size.consumed_bytes() - size_start;
+        let Some(data_length) = (size as usize).checked_sub(fixed_fields_size)
         else {
             return Err(crate::parser::ParseError::UnexpectedPattern {
                 cause: format!(
-                    "The size field must be at least {fields_length}, got \
+                    "The size field must be at least {fixed_fields_size}, got \
                      {size}",
                 )
                 .into(),

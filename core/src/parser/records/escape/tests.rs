@@ -9,7 +9,9 @@ use crate::{
     imports::*,
     parser::{
         META_ESCAPE, MetafileEscapes, ParseError,
-        records::test_helpers::{build_escape_record, parse_escape_record},
+        records::test_helpers::{
+            build_escape_record, build_record, parse_escape_record,
+        },
     },
 };
 
@@ -38,6 +40,27 @@ fn assert_variant<F>(
 /// Hoisted to a `type` alias so clippy's `type_complexity` lint is
 /// happy without an `allow` attribute.
 type Check = fn(&META_ESCAPE) -> bool;
+
+/// Builds the 34 bytes of the fixed fields of `META_ESCAPE_ENHANCED_METAFILE`
+/// without any EMF data behind them.
+fn enhanced_metafile_fixed_fields(
+    current_record_size: u32,
+    remaining_bytes: u32,
+    enhanced_metafile_data_size: u32,
+) -> Vec<u8> {
+    let mut payload = Vec::new();
+    // CommentIdentifier
+    payload.extend_from_slice(&0x4346_4D57_u32.to_le_bytes());
+    payload.extend_from_slice(&0x0000_0001_u32.to_le_bytes()); // CommentType
+    payload.extend_from_slice(&0x0001_0000_u32.to_le_bytes()); // Version
+    payload.extend_from_slice(&0_u16.to_le_bytes()); // Checksum
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // Flags
+    payload.extend_from_slice(&1_u32.to_le_bytes()); // CommentRecordCount
+    payload.extend_from_slice(&current_record_size.to_le_bytes());
+    payload.extend_from_slice(&remaining_bytes.to_le_bytes());
+    payload.extend_from_slice(&enhanced_metafile_data_size.to_le_bytes());
+    payload
+}
 
 /// Sanity check that the no-payload escapes (byte_count == 0x0000) all
 /// round-trip. Cheap coverage for ~20 variants in one test.
@@ -138,7 +161,7 @@ fn empty_payload_variants_reject_nonzero_byte_count() {
 
 #[test]
 fn payload_variants_parse() {
-    let enhanced_metafile = enhanced_metafile_payload(0x4346_4D57);
+    let enhanced_metafile = enhanced_metafile_fixed_fields(0, 0, 0);
     let cases: &[(MetafileEscapes, &[u8], Check)] = &[
         (MetafileEscapes::EPSPRINTING, &[1, 0], |v| {
             matches!(v, META_ESCAPE::EPSPRINTING { set_eps_printing: 1, .. })
@@ -153,6 +176,9 @@ fn payload_variants_parse() {
         }),
         (MetafileEscapes::CLIP_TO_PATH, &[0; 4], |v| {
             matches!(v, META_ESCAPE::CLIP_TO_PATH { reserved1: 0, .. })
+        }),
+        (MetafileEscapes::CLIP_TO_PATH, &[0, 0, 1, 2], |v| {
+            matches!(v, META_ESCAPE::CLIP_TO_PATH { reserved1: 0x0201, .. })
         }),
         (MetafileEscapes::SETLINECAP, &[0; 4], |v| {
             matches!(v, META_ESCAPE::SETLINECAP { .. })
@@ -197,52 +223,171 @@ fn payload_variants_parse() {
 
 #[test]
 fn invalid_payloads_are_rejected() {
-    type ErrorCheck = fn(&ParseError) -> bool;
+    let enhanced_metafile = |offset: usize, value: u32| {
+        let mut payload = enhanced_metafile_fixed_fields(0, 0, 0);
+        payload[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        payload
+    };
 
-    let cases: &[(MetafileEscapes, &[u8], ErrorCheck)] = &[
-        // Reserved1 is not zero.
-        (MetafileEscapes::CLIP_TO_PATH, &[0, 0, 1, 0], |v| {
-            matches!(v, ParseError::MismatchedField { field: "reserved1", .. })
-        }),
+    for (escape_id, byte_count, payload, expected) in [
+        (MetafileEscapes::CLIP_TO_PATH, 3, vec![0; 4], "byte_count"),
+        (MetafileEscapes::CLIP_TO_PATH, 6, vec![0; 6], "byte_count"),
+        // Size is above ByteCount and also below its minimum.
+        (
+            MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
+            19,
+            [&[20][..], &[0; 31]].concat(),
+            "size (vs byte_count)",
+        ),
+        // The record data ends 12 bytes behind the beginning of the record.
+        (
+            MetafileEscapes::GETCOLORTABLE,
+            2,
+            vec![13, 0],
+            "start (vs end of the record data)",
+        ),
+        // Start is behind the record data and also below its minimum.
+        (
+            MetafileEscapes::GETCOLORTABLE,
+            0,
+            vec![11, 0],
+            "start (vs end of the record data)",
+        ),
+        (MetafileEscapes::GET_PS_FEATURESETTING, 3, vec![0; 4], "byte_count"),
+        (MetafileEscapes::GET_PS_FEATURESETTING, 6, vec![0; 6], "byte_count"),
         // ByteCount must be below 260.
-        (MetafileEscapes::STARTDOC, &[0x41; 300], |v| {
-            matches!(v, ParseError::FieldOutOfRange { field: "byte_count", .. })
-        }),
+        (MetafileEscapes::STARTDOC, 300, vec![0x41; 300], "byte_count"),
         (
             MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
-            &enhanced_metafile_payload(0xDEAD_BEEF),
-            |v| {
-                matches!(v, ParseError::MismatchedField {
-                    field: "comment_identifier",
-                    ..
-                })
-            },
+            34,
+            enhanced_metafile(0, 0x4346_4D56),
+            "comment_identifier",
         ),
-    ];
-
-    for (escape_id, payload, check) in cases {
-        let data =
-            build_escape_record(*escape_id, payload.len() as u16, payload);
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            34,
+            enhanced_metafile(0, 0xDEAD_BEEF),
+            "comment_identifier",
+        ),
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            34,
+            enhanced_metafile(4, 0),
+            "comment_type",
+        ),
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            34,
+            enhanced_metafile(4, 2),
+            "comment_type",
+        ),
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            34,
+            enhanced_metafile(14, 1),
+            "flags",
+        ),
+    ] {
+        let data = build_escape_record(escape_id, byte_count, &payload);
         let err = parse_escape_record(&data).unwrap_err();
+        let (ParseError::FieldOutOfRange { field, .. }
+        | ParseError::MismatchedField { field, .. }) = err
+        else {
+            panic!("escape {escape_id:?}: unexpected error {err:?}");
+        };
 
-        assert!(check(&err), "escape {escape_id:?}: unexpected error {err:?}");
+        assert_eq!(
+            field, expected,
+            "escape {escape_id:?} with ByteCount {byte_count}",
+        );
     }
 }
 
-/// Builds the 34-byte header of `META_ESCAPE_ENHANCED_METAFILE` without any
-/// EMF data behind it.
-fn enhanced_metafile_payload(comment_identifier: u32) -> Vec<u8> {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&comment_identifier.to_le_bytes());
-    payload.extend_from_slice(&0x0000_0001_u32.to_le_bytes()); // CommentType
-    payload.extend_from_slice(&0x0001_0000_u32.to_le_bytes()); // Version
-    payload.extend_from_slice(&0_u16.to_le_bytes()); // Checksum
-    payload.extend_from_slice(&0_u32.to_le_bytes()); // Flags
-    payload.extend_from_slice(&1_u32.to_le_bytes()); // CommentRecordCount
-    payload.extend_from_slice(&0_u32.to_le_bytes()); // CurrentRecordSize
-    payload.extend_from_slice(&0_u32.to_le_bytes()); // RemainingBytes
-    payload.extend_from_slice(&0_u32.to_le_bytes()); // EnhancedMetafileDataSize
-    payload
+/// The fields count from different places, so the error has to show both values
+/// from the same one.
+#[test]
+fn values_above_their_maximum_are_rejected() {
+    for (escape_id, byte_count, payload, expected) in [
+        (MetafileEscapes::GETCOLORTABLE, 2, vec![13, 0], (13, 12, 32)),
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            37,
+            [&enhanced_metafile_fixed_fields(4, 0, 4)[..], &[1, 2, 3, 4]]
+                .concat(),
+            (38, 37, 32),
+        ),
+    ] {
+        let record = build_escape_record(escape_id, byte_count, &payload);
+        let err = parse_escape_record(&record).unwrap_err();
+        let ParseError::FieldOutOfRange { actual, max, width_bits, .. } = err
+        else {
+            panic!("escape {escape_id:?}: unexpected error {err:?}");
+        };
+
+        assert_eq!((actual, max, width_bits), expected, "escape {escape_id:?}");
+    }
+}
+
+/// The minimum depends on the fields in front of the data, so the message has
+/// to show it.
+#[test]
+fn values_below_their_minimum_are_rejected() {
+    for (escape_id, byte_count, payload, expected) in [
+        (
+            MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
+            34,
+            [&[31][..], &[0; 33]].concat(),
+            "The size field must be at least 32, got 31",
+        ),
+        (
+            MetafileEscapes::GETCOLORTABLE,
+            6,
+            vec![11, 0, 1, 2, 3, 4],
+            "The start field must be at least 12, got 11",
+        ),
+    ] {
+        let record = build_escape_record(escape_id, byte_count, &payload);
+        let err = parse_escape_record(&record).unwrap_err();
+        let ParseError::UnexpectedPattern { cause } = err else {
+            panic!("escape {escape_id:?}: unexpected error {err:?}");
+        };
+
+        assert_eq!(cause, expected, "escape {escape_id:?}");
+    }
+}
+
+/// The records claim to be longer than they are.
+#[test]
+fn truncated_payloads_are_rejected() {
+    for (escape_id, lengths) in [
+        (MetafileEscapes::CLIP_TO_PATH, &[0, 1, 2, 3][..]),
+        // Size, Version and each of the points
+        (MetafileEscapes::ENCAPSULATED_POSTSCRIPT, &[
+            3, 7, 8, 15, 16, 23, 24, 31,
+        ]),
+        (MetafileEscapes::GETCOLORTABLE, &[0, 1]),
+        (MetafileEscapes::GET_PS_FEATURESETTING, &[0, 3]),
+        (MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE, &[0, 33]),
+    ] {
+        let mut payload = (escape_id as u16).to_le_bytes().to_vec();
+        payload.extend_from_slice(&34_u16.to_le_bytes()); // ByteCount
+        let header_length = payload.len();
+
+        for length in lengths {
+            payload.resize(header_length + length, 0);
+            let record = build_record(
+                100,
+                crate::parser::RecordType::META_ESCAPE as u16,
+                &payload,
+            );
+            let err = parse_escape_record(&record).unwrap_err();
+
+            assert!(
+                matches!(err, ParseError::FailedReadBuffer { .. }),
+                "escape {escape_id:?} with {length} bytes: {err:?}",
+            );
+        }
+    }
 }
 
 /// The dispatcher's lower-byte check surfaces as a `MismatchedField` on
@@ -267,46 +412,90 @@ fn parse_rejects_record_function_mismatch() {
     );
 }
 
-/// Size includes Size, Version and Points, so it cannot be below 16.
+/// Size includes Size, Version and Points, so it cannot be below 32, and it
+/// cannot be above ByteCount.
 #[test]
 fn encapsulated_postscript_checks_size() {
-    for (size, data, is_ok) in [
-        (0_u32, &[][..], false),
-        (15, &[], false),
-        (16, &[], true),
-        (18, &[0xAA, 0xBB], true),
-        (19, &[0xAA, 0xBB], false),
+    for (byte_count, size, expected) in [
+        (34_u16, 0_u32, None),
+        (34, 31, None),
+        (34, 32, Some(&[][..])),
+        (34, 34, Some(&[0xAA, 0xBB])),
+        (33, 34, None),
+        // More than the record has
+        (35, 35, None),
     ] {
         let mut payload = Vec::new();
         payload.extend_from_slice(&size.to_le_bytes());
-        payload.extend_from_slice(&[0; 12]); // Version, Points
-        payload.extend_from_slice(data);
+        payload.extend_from_slice(&[0; 28]); // Version, Points
+        payload.extend_from_slice(&[0xAA, 0xBB]);
         let record = build_escape_record(
             MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
-            payload.len() as u16,
+            byte_count,
             &payload,
         );
+        let actual = parse_escape_record(&record).ok().map(|v| match v {
+            META_ESCAPE::ENCAPSULATED_POSTSCRIPT { data, .. } => data,
+            v => panic!("unexpected variant: {v:?}"),
+        });
 
         assert_eq!(
-            parse_escape_record(&record).is_ok(),
-            is_ok,
-            "size {size} with {} bytes of data",
-            data.len(),
+            actual.as_deref(),
+            expected,
+            "ByteCount {byte_count}, Size {size}",
         );
     }
 }
 
-/// The color table begins `Start` bytes behind the `Start` field.
 #[test]
-fn get_color_table_skips_to_start() {
+fn encapsulated_postscript_reads_three_points() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&36_u32.to_le_bytes()); // Size
+    payload.extend_from_slice(&2_u32.to_le_bytes()); // Version
+    for coordinate in [1_i32, -2, 3, -4, 5, -6] {
+        payload.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    payload.extend_from_slice(b"%!PS");
+    let record = build_escape_record(
+        MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
+        payload.len() as u16,
+        &payload,
+    );
+    let META_ESCAPE::ENCAPSULATED_POSTSCRIPT { version, points, data, .. } =
+        parse_escape_record(&record).unwrap()
+    else {
+        panic!("unexpected variant");
+    };
+
+    assert_eq!(version, 2);
+    assert_eq!(points.map(|v| (v.x, v.y)), [(1, -2), (3, -4), (5, -6)]);
+    assert_eq!(data, b"%!PS");
+}
+
+/// `Start` is the offset of the color table from the beginning of the record,
+/// so it cannot be within the 12 bytes from `RecordSize` to `Start`. The color
+/// table ends with the record data, whose size, including the `Start` field, is
+/// `ByteCount`.
+#[test]
+fn get_color_table_begins_at_start() {
     for (byte_count, start, expected) in [
-        (4_u16, 0_u16, Some(&[1, 2, 3, 4][..])),
-        (4, 3, Some(&[4])),
-        (4, 4, Some(&[])),
-        (4, 5, None),
+        (6_u16, 12_u16, Some(&[1, 2, 3, 4][..])),
+        (6, 15, Some(&[4])),
+        (6, 16, Some(&[])),
+        (6, 17, None),
+        // Behind the record data, but within the record
+        (5, 16, None),
+        (5, 12, Some(&[1, 2, 3])),
+        (2, 12, Some(&[])),
+        // Within the fields from RecordSize to Start
+        (6, 11, None),
+        (6, 0, None),
+        (1, 11, None),
+        (0, 10, None),
         // More than the record has
-        (8, 7, None),
-        (8, 1, None),
+        (10, 12, None),
+        (10, 19, None),
+        (u16::MAX, u16::MAX, None),
     ] {
         let mut payload = start.to_le_bytes().to_vec();
         payload.extend_from_slice(&[1, 2, 3, 4]);
@@ -326,6 +515,44 @@ fn get_color_table_skips_to_start() {
             actual.as_deref(),
             expected,
             "ByteCount {byte_count}, Start {start}",
+        );
+    }
+}
+
+/// Drivers can define features of their own, so every value is kept.
+#[test]
+fn ps_feature_setting_keeps_every_value() {
+    use crate::parser::PostScriptFeatureSetting;
+
+    for (feature, expected) in [
+        (0, Some(PostScriptFeatureSetting::FEATURESETTING_NUP)),
+        (6, Some(PostScriptFeatureSetting::FEATURESETTING_PROTOCOL)),
+        (7, None),
+        (0x0FFF, None),
+        (0x1000, Some(PostScriptFeatureSetting::FEATURESETTING_PRIVATE_BEGIN)),
+        (0x1001, None),
+        (0x1FFE, None),
+        (0x1FFF, Some(PostScriptFeatureSetting::FEATURESETTING_PRIVATE_END)),
+        (0x2000, None),
+        (-1, None),
+        (i32::MIN, None),
+    ] {
+        let record = build_escape_record(
+            MetafileEscapes::GET_PS_FEATURESETTING,
+            4,
+            &i32::to_le_bytes(feature),
+        );
+        let META_ESCAPE::GET_PS_FEATURESETTING { feature: actual, .. } =
+            parse_escape_record(&record).unwrap()
+        else {
+            panic!("unexpected variant");
+        };
+
+        assert_eq!(actual, feature);
+        assert_eq!(
+            PostScriptFeatureSetting::from_repr(actual),
+            expected,
+            "{feature:#X}",
         );
     }
 }
@@ -413,39 +640,178 @@ fn sized_payload_variants_parse() {
     }
 }
 
-/// The size of the EMF data must match `ByteCount`, and must not overflow.
+/// An EMF can be divided into parts, one per record. Each record holds
+/// `CurrentRecordSize` bytes, whether `ByteCount` includes the size of its part
+/// or that of the whole EMF.
 #[test]
-fn enhanced_metafile_checks_data_size() {
-    for (byte_count, data_size, expected) in [
-        (34_u16, 0_u32, None),
-        (36, 2, None),
-        (36, 1, Some("byte_count mismatch")),
-        (33, u32::MAX, Some("enhanced_metafile_data_size")),
-        (33, u32::MAX - 33, Some("enhanced_metafile_data_size")),
-        (33, u32::MAX - 34, Some("byte_count mismatch")),
-    ] {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&0x4346_4D57_u32.to_le_bytes());
-        payload.extend_from_slice(&1_u32.to_le_bytes());
-        payload.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
-        payload.extend_from_slice(&[0; 18]); // Checksum to RemainingBytes
-        payload.extend_from_slice(&data_size.to_le_bytes());
-        payload.extend_from_slice(&[1, 2]);
+fn enhanced_metafile_reads_its_part() {
+    struct TestCase {
+        desc: &'static str,
+        byte_count: u16,
+        /// CurrentRecordSize, RemainingBytes and EnhancedMetafileDataSize
+        sizes: [u32; 3],
+        data: &'static [u8],
+        /// The size of the data, or what is rejected
+        expected: Result<usize, &'static str>,
+    }
+
+    const LIMIT_ERROR_FIELD: &str = "current_record_size";
+    const BYTE_COUNT_ERROR_FIELD: &str =
+        "34 + current_record_size (vs byte_count)";
+
+    let cases = [
+        TestCase {
+            desc: "Whole EMF",
+            byte_count: 38,
+            sizes: [4, 0, 4],
+            data: &[1, 2, 3, 4],
+            expected: Ok(4),
+        },
+        TestCase {
+            desc: "First part, ByteCount includes the part",
+            byte_count: 38,
+            sizes: [4, 6, 10],
+            data: &[1, 2, 3, 4],
+            expected: Ok(4),
+        },
+        TestCase {
+            desc: "First part, ByteCount includes the whole EMF",
+            byte_count: 44,
+            sizes: [4, 6, 10],
+            data: &[1, 2, 3, 4],
+            expected: Ok(4),
+        },
+        TestCase {
+            desc: "Middle part",
+            byte_count: 38,
+            sizes: [4, 2, 10],
+            data: &[5, 6, 7, 8],
+            expected: Ok(4),
+        },
+        TestCase {
+            desc: "Last part, ByteCount includes the part",
+            byte_count: 36,
+            sizes: [2, 0, 10],
+            data: &[9, 10],
+            expected: Ok(2),
+        },
+        TestCase {
+            desc: "Last part, ByteCount includes the whole EMF",
+            byte_count: 44,
+            sizes: [2, 0, 10],
+            data: &[9, 10],
+            expected: Ok(2),
+        },
+        TestCase {
+            desc: "Bytes behind the part",
+            byte_count: 38,
+            sizes: [2, 0, 2],
+            data: &[9, 10, 0xEE, 0xEE],
+            expected: Ok(2),
+        },
+        TestCase {
+            desc: "No data",
+            byte_count: 34,
+            sizes: [0, 0, 0],
+            data: &[],
+            expected: Ok(0),
+        },
+        TestCase {
+            desc: "Largest part, of an EMF whose size does not fit into \
+                   ByteCount",
+            byte_count: 34 + 8192,
+            sizes: [8192, u32::MAX - 8192, u32::MAX],
+            data: &[7; 8192],
+            expected: Ok(8192),
+        },
+        TestCase {
+            desc: "Part that is too large",
+            byte_count: 34 + 8193,
+            sizes: [8193, 0, 8193],
+            data: &[7; 8193],
+            expected: Err(LIMIT_ERROR_FIELD),
+        },
+        TestCase {
+            desc: "Largest value of CurrentRecordSize",
+            byte_count: 34,
+            sizes: [u32::MAX, 0, 0],
+            data: &[],
+            expected: Err(LIMIT_ERROR_FIELD),
+        },
+        TestCase {
+            desc: "ByteCount is too small for the part",
+            byte_count: 37,
+            sizes: [4, 0, 4],
+            data: &[1, 2, 3, 4],
+            expected: Err(BYTE_COUNT_ERROR_FIELD),
+        },
+        TestCase {
+            desc: "ByteCount is too small for the fixed fields",
+            byte_count: 33,
+            sizes: [0, 0, 0],
+            data: &[],
+            expected: Err(BYTE_COUNT_ERROR_FIELD),
+        },
+        TestCase {
+            desc: "Part is longer than the rest of the record",
+            byte_count: 40,
+            sizes: [6, 0, 6],
+            data: &[1, 2, 3, 4],
+            expected: Err("end of the record"),
+        },
+    ];
+
+    for case in cases {
+        let mut payload = enhanced_metafile_fixed_fields(
+            case.sizes[0],
+            case.sizes[1],
+            case.sizes[2],
+        );
+        payload.extend_from_slice(case.data);
         let record = build_escape_record(
             MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
-            byte_count,
+            case.byte_count,
             &payload,
         );
-        let actual = parse_escape_record(&record).err().map(|e| match e {
-            ParseError::MismatchedField { field: "byte_count", .. } => {
-                "byte_count mismatch"
+        let actual = match parse_escape_record(&record) {
+            Ok(META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE {
+                enhanced_metafile_data,
+                ..
+            }) => Ok(enhanced_metafile_data),
+            Err(ParseError::FailedReadBuffer { .. }) => {
+                Err("end of the record")
             }
-            ParseError::FieldOutOfRange {
-                field, max, width_bits: 32, ..
-            } if max == u64::from(u32::MAX - 34) => field,
-            e => panic!("unexpected error: {e}"),
-        });
+            Err(ParseError::FieldOutOfRange { field, .. }) => Err(field),
+            v => panic!("{}: unexpected result: {v:?}", case.desc),
+        };
 
-        assert_eq!(actual, expected, "ByteCount {byte_count}, {data_size}");
+        assert_eq!(
+            actual.as_deref().map_err(|v| *v),
+            case.expected.map(|size| &case.data[..size]),
+            "{}",
+            case.desc,
+        );
+    }
+}
+
+/// Windows does not check `Version`.
+#[test]
+fn enhanced_metafile_accepts_any_version() {
+    let mut payload = enhanced_metafile_fixed_fields(0, 0, 0);
+
+    for expected in [0, 0x0001_0000, 0x0001_0001, u32::MAX] {
+        payload[8..12].copy_from_slice(&expected.to_le_bytes());
+        let record = build_escape_record(
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            payload.len() as u16,
+            &payload,
+        );
+        let META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE { version, .. } =
+            parse_escape_record(&record).unwrap()
+        else {
+            panic!("unexpected variant");
+        };
+
+        assert_eq!(version, expected);
     }
 }
