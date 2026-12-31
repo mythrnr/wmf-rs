@@ -37,7 +37,8 @@ fn pattern_image<'a>(svg: &'a str, fill: &str) -> &'a str {
     rest.split('"').next().unwrap()
 }
 
-/// However often a brush is used, its bitmap is written once.
+/// However often a brush is used with the same colors, its bitmap is written
+/// once.
 #[test]
 fn pattern_is_defined_once_per_brush() {
     struct TestCase {
@@ -120,8 +121,9 @@ fn pattern_is_defined_once_per_brush() {
     }
 }
 
-/// The size of the document is checked when an element is added, so a pattern
-/// without one would not count.
+/// The size of the document is checked when an element is added. Without one,
+/// patterns could pile up beyond the limit, because every change of the palette
+/// can lead to another pattern.
 #[test]
 fn pattern_is_not_defined_for_skipped_shapes() {
     for (desc, record) in [

@@ -490,7 +490,9 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        self.document.fill(&self.context_current.object_selected.brush)
+        let selected = &self.context_current.object_selected;
+
+        self.document.fill(&selected.brush, selected.palette.as_deref())
     }
 
     /// Resolve a brush from the object table by index.
@@ -506,7 +508,9 @@ impl SVGPlayer {
             });
         };
 
-        Ok(self.document.fill(brush))
+        let palette = self.context_current.object_selected.palette.as_deref();
+
+        Ok(self.document.fill(brush, palette))
     }
 
     /// Draws `text`, which has the given width and is aligned at `point`, with
@@ -580,7 +584,9 @@ impl SVGPlayer {
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
         let bounds = operator.bounds();
-        let Some(elem) = operator.run(&mut self.document, &mut self.log_limit)
+        let Some(elem) = operator
+            .palette(self.context_current.object_selected.palette.clone())
+            .run(&mut self.document, &mut self.log_limit)
         else {
             return Ok(());
         };
@@ -958,7 +964,8 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_CREATEPALETTE,
     ) -> Result<Self, PlayError> {
-        self.object_table.push(GraphicsObject::Palette);
+        let palette = crate::converter::SharedPalette::new(&record.palette);
+        self.object_table.push(GraphicsObject::Palette(palette.into()));
 
         Ok(self)
     }
@@ -1888,8 +1895,8 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         if self.log_limit.allow() {
             info!(
-                "META_RESIZEPALETTE: skipped (palette management is not \
-                 applicable to SVG)",
+                "META_RESIZEPALETTE: skipped (resizing a palette is not \
+                 supported)",
             );
         }
 
@@ -2115,8 +2122,9 @@ impl crate::converter::Player for SVGPlayer {
             GraphicsObject::Pen(v) => {
                 self.context_current.object_selected.set_pen(v.clone());
             }
-            // Nothing is drawn with the selected palette or region.
-            GraphicsObject::Palette | GraphicsObject::Region(_) => {}
+            // Only META_SELECTPALETTE selects a palette, and nothing is drawn
+            // with the selected region.
+            GraphicsObject::Palette(_) | GraphicsObject::Region(_) => {}
             GraphicsObject::Null => {
                 return Err(PlayError::UnexpectedGraphicsObject {
                     cause: "Graphics Object is null".to_owned(),
@@ -2139,12 +2147,13 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let object = self.object_table.get(record.palette as usize);
 
-        // Nothing is drawn with the selected palette.
-        if !matches!(object, GraphicsObject::Palette) {
+        let GraphicsObject::Palette(palette) = object else {
             return Err(PlayError::UnexpectedGraphicsObject {
                 cause: "Graphics Object is not palette object".to_owned(),
             });
-        }
+        };
+
+        self.context_current.object_selected.set_palette(palette.clone());
 
         Ok(self)
     }
@@ -2286,12 +2295,21 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_SETPALENTRIES,
     ) -> Result<Self, PlayError> {
-        if self.log_limit.allow() {
-            info!(
-                "META_SETPALENTRIES: skipped (palette entry management is not \
-                 applicable to SVG)",
-            );
-        }
+        let Some(palette) = &self.context_current.object_selected.palette
+        else {
+            if self.log_limit.allow() {
+                info!(
+                    "META_SETPALENTRIES is skipped because no palette is \
+                     selected",
+                );
+            }
+
+            return Ok(self);
+        };
+
+        let crate::parser::Palette { start, a_palette_entries, .. } =
+            &record.palette;
+        palette.set_entries(*start, a_palette_entries);
 
         Ok(self)
     }

@@ -1,19 +1,9 @@
 use super::{create_brush, delete, select};
 
-const META_RESTOREDC: u16 = 0x0127;
-const META_SAVEDC: u16 = 0x001E;
 const META_SETPOLYFILLMODE: u16 = 0x0106;
 
 const ALTERNATE: i16 = 1;
 const WINDING: i16 = 2;
-
-fn restore(saved_dc: i16) -> Vec<u8> {
-    super::record(META_RESTOREDC, &[saved_dc])
-}
-
-fn save() -> Vec<u8> {
-    super::record(META_SAVEDC, &[])
-}
 
 fn set_poly_fill_mode(mode: i16) -> Vec<u8> {
     super::record(META_SETPOLYFILLMODE, &[mode])
@@ -107,9 +97,9 @@ fn objects_are_looked_up_by_slot() {
             desc: "RESTOREDC keeps objects created since SAVEDC",
             number_of_objects: 1,
             records: vec![
-                save(),
+                super::save(),
                 create_brush(super::RED),
-                restore(-1),
+                super::restore(-1),
                 select(0),
                 super::draw(),
             ],
@@ -120,9 +110,9 @@ fn objects_are_looked_up_by_slot() {
             number_of_objects: 1,
             records: vec![
                 create_brush(super::RED),
-                save(),
+                super::save(),
                 delete(0),
-                restore(-1),
+                super::restore(-1),
                 create_brush(super::GREEN),
                 select(0),
                 super::draw(),
@@ -179,6 +169,31 @@ fn selecting_an_empty_slot_fails() {
 }
 
 #[test]
+fn selecting_anything_but_a_palette_as_palette_fails() {
+    for (desc, records) in [
+        ("Never used", vec![super::select_palette(1)]),
+        ("Out of range", vec![super::select_palette(9)]),
+        ("Deleted", vec![
+            super::create_palette(&[super::BLACK]),
+            delete(0),
+            super::select_palette(0),
+        ]),
+        ("Brush", vec![create_brush(super::RED), super::select_palette(0)]),
+    ] {
+        let data = super::wmf(2, &records);
+        let result = wmf_core::converter::convert_to_svg(data.as_slice());
+
+        assert!(
+            matches!(
+                result,
+                Err(wmf_core::converter::ConvertError::PlayError { .. }),
+            ),
+            "{desc}: {result:?}",
+        );
+    }
+}
+
+#[test]
 fn restore_dc_selects_the_saved_state() {
     struct TestCase {
         desc: &'static str,
@@ -188,11 +203,11 @@ fn restore_dc_selects_the_saved_state() {
 
     // Saved states: 1 = evenodd, 2 = nonzero, 3 = evenodd, then nonzero.
     let setup = [
-        save(),
+        super::save(),
         set_poly_fill_mode(WINDING),
-        save(),
+        super::save(),
         set_poly_fill_mode(ALTERNATE),
-        save(),
+        super::save(),
         set_poly_fill_mode(WINDING),
     ];
 
@@ -224,7 +239,7 @@ fn restore_dc_selects_the_saved_state() {
     for (i, case) in cases.iter().enumerate() {
         let mut records = setup.to_vec();
         for saved_dc in &case.restore {
-            records.extend([restore(*saved_dc), super::draw()]);
+            records.extend([super::restore(*saved_dc), super::draw()]);
         }
 
         let data = super::wmf(0, &records);
@@ -248,7 +263,7 @@ fn save_dc_depth_is_limited() {
     let max = usize::from(i16::MAX.unsigned_abs());
 
     for (count, converts) in [(max, true), (max + 1, false)] {
-        let data = super::wmf(0, &vec![save(); count]);
+        let data = super::wmf(0, &vec![super::save(); count]);
         let result = wmf_core::converter::convert_to_svg(data.as_slice());
 
         assert_eq!(result.is_ok(), converts, "{count} states: {result:?}");
@@ -273,19 +288,28 @@ fn small_records_do_not_copy_objects() {
             desc: "SAVEDC with a large table",
             number_of_objects: u16::MAX,
             setup: vec![],
-            repeated: vec![save()],
+            repeated: vec![super::save()],
         },
         TestCase {
             desc: "SAVEDC and RESTOREDC with a large table",
             number_of_objects: u16::MAX,
             setup: vec![],
-            repeated: vec![save(), restore(-1)],
+            repeated: vec![super::save(), super::restore(-1)],
         },
         TestCase {
             desc: "SELECTOBJECT of a pattern brush",
             number_of_objects: 1,
             setup: vec![super::create_pattern_brush(100, 0)],
             repeated: vec![select(0)],
+        },
+        TestCase {
+            desc: "SELECTPALETTE and SETPALENTRIES of a large palette",
+            number_of_objects: 1,
+            setup: vec![super::create_palette(&[super::BLACK; 10_000])],
+            repeated: vec![
+                super::select_palette(0),
+                super::set_palette_entries(0, &[super::WHITE]),
+            ],
         },
         TestCase {
             desc: "SELECTOBJECT of a region",

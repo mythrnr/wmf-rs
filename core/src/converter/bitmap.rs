@@ -85,6 +85,27 @@ impl Bitmap {
     }
 }
 
+impl Bitmap {
+    /// Wraps a DIB in a BMP file, with `colors` as its color table if they are
+    /// given.
+    pub(crate) fn from_dib(
+        dib: &crate::parser::DeviceIndependentBitmap,
+        colors: Option<&PaletteColors>,
+    ) -> Self {
+        let header_info = &dib.dib_header_info;
+        let data = &dib.bitmap_buffer.a_data;
+
+        match colors {
+            Some(colors) => Self::from_parts(
+                header_info,
+                &colors.to_color_table(header_info),
+                data,
+            ),
+            None => Self::from_parts(header_info, &dib.colors, data),
+        }
+    }
+}
+
 impl core::fmt::Debug for Bitmap {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_tuple("Bitmap")
@@ -259,19 +280,17 @@ impl Bitmap {
     }
 }
 
+/// Palette indices become black, because the palette is not known.
 impl From<crate::parser::DeviceIndependentBitmap> for Bitmap {
     fn from(dib: crate::parser::DeviceIndependentBitmap) -> Self {
         Self::from(&dib)
     }
 }
 
+/// Palette indices become black, because the palette is not known.
 impl From<&crate::parser::DeviceIndependentBitmap> for Bitmap {
     fn from(dib: &crate::parser::DeviceIndependentBitmap) -> Self {
-        Self::from_parts(
-            &dib.dib_header_info,
-            &dib.colors,
-            &dib.bitmap_buffer.a_data,
-        )
+        Self::from_dib(dib, PaletteColors::new(dib, None).as_ref())
     }
 }
 
@@ -342,5 +361,136 @@ impl From<(ColorRef, HatchStyle)> for Bitmap {
             bitmap_buffer: crate::parser::BitmapBuffer { a_data },
         }
         .into()
+    }
+}
+
+/// The colors that a DIB takes from a palette, as red, green and blue. An index
+/// without an entry in the palette has no color.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct PaletteColors(Vec<Option<[u8; 3]>>);
+
+impl PaletteColors {
+    /// Returns `None` if the pixels of `dib` do not refer to a palette.
+    pub fn new(
+        dib: &crate::parser::DeviceIndependentBitmap,
+        palette: Option<&SharedPalette>,
+    ) -> Option<Self> {
+        let header_info = &dib.dib_header_info;
+
+        // Pixels of more than 8 bits hold the color itself.
+        if !matches!(
+            header_info.bit_count(),
+            crate::parser::BitCount::BI_BITCOUNT_1
+                | crate::parser::BitCount::BI_BITCOUNT_2
+                | crate::parser::BitCount::BI_BITCOUNT_3
+        ) {
+            return None;
+        }
+
+        let color = |index: usize| palette?.color(index);
+        let colors = match &dib.colors {
+            // The pixels themselves are indices of the palette.
+            Colors::Null => {
+                (0..header_info.color_used() as usize).map(color).collect()
+            }
+            Colors::PaletteIndices(indices) => {
+                indices.iter().map(|index| color((*index).into())).collect()
+            }
+            Colors::RGBQuad(_) | Colors::RGBTriple(_) => return None,
+        };
+
+        Some(Self(colors))
+    }
+}
+
+impl PaletteColors {
+    /// Returns the color table of a DIB with the given header. Indices without
+    /// a color become black.
+    fn to_color_table(&self, header_info: &BitmapInfoHeader) -> Colors {
+        let colors = self.0.iter().map(|color| color.unwrap_or_default());
+
+        match header_info {
+            BitmapInfoHeader::Core(_) => Colors::RGBTriple(
+                colors
+                    .map(|[red, green, blue]| crate::parser::RGBTriple {
+                        blue,
+                        green,
+                        red,
+                    })
+                    .collect(),
+            ),
+            _ => Colors::RGBQuad(
+                colors
+                    .map(|[red, green, blue]| RGBQuad {
+                        blue,
+                        green,
+                        red,
+                        reserved: 0,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Logs a warning if there is an index without a color.
+    #[cfg(feature = "svg")]
+    pub fn warn_if_incomplete(
+        &self,
+        log_limit: &mut crate::converter::log_limit::LogLimit,
+    ) {
+        if self.0.contains(&None) && log_limit.allow() {
+            warn!(
+                "a bitmap can use palette indexes without a color, they are \
+                 drawn in black",
+            );
+        }
+    }
+}
+
+/// The colors of a Palette Object, as red, green and blue.
+///
+/// The object table and the device contexts share a palette, and
+/// META_SETPALENTRIES changes it for all of them. The colors are atomic because
+/// a `RefCell` would keep `SVGPlayer` from being shared between threads.
+#[derive(Debug)]
+pub struct SharedPalette(Vec<[core::sync::atomic::AtomicU8; 3]>);
+
+#[cfg(feature = "svg")]
+impl SharedPalette {
+    pub fn new(palette: &crate::parser::Palette) -> Self {
+        let entries = &palette.a_palette_entries;
+        let mut colors = Vec::new();
+        colors.resize_with(entries.len(), Default::default);
+
+        let palette = Self(colors);
+        palette.set_entries(0, entries);
+        palette
+    }
+}
+
+impl SharedPalette {
+    fn color(&self, index: usize) -> Option<[u8; 3]> {
+        let color = self.0.get(index)?;
+
+        Some(color.each_ref().map(|component| {
+            component.load(core::sync::atomic::Ordering::Relaxed)
+        }))
+    }
+
+    /// Replaces the entries from `start` on. A palette keeps its size, so
+    /// entries beyond its end are ignored.
+    #[cfg(feature = "svg")]
+    pub fn set_entries(
+        &self,
+        start: u16,
+        entries: &[crate::parser::PaletteEntry],
+    ) {
+        for (color, entry) in self.0.iter().skip(start.into()).zip(entries) {
+            let components = [entry.red, entry.green, entry.blue];
+
+            for (component, value) in color.iter().zip(components) {
+                component.store(value, core::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
     converter::{
-        PlayError,
+        PaletteColors, PlayError,
         svg::{
             device_context::Window,
             node::{Data, Node},
@@ -19,10 +19,11 @@ pub struct Document {
     definitions: String,
     definition_count: usize,
     elements: String,
-    /// The fills of the brushes that have a pattern, by address of the brush.
-    /// The weak reference keeps the address from being used again for another
-    /// brush, without keeping the bitmap.
-    fills: BTreeMap<usize, (Weak<Brush>, String)>,
+    /// The fills of the brushes that have a pattern. The key consists of the
+    /// address of the brush and the colors that its bitmap takes from the
+    /// selected palette. The weak reference keeps the address from being used
+    /// again for another brush, without keeping the bitmap.
+    fills: BTreeMap<(usize, Option<PaletteColors>), (Weak<Brush>, String)>,
     log_limit: crate::converter::log_limit::LogLimit,
     max_bytes: usize,
     max_repeated_scans: usize,
@@ -149,17 +150,35 @@ impl Document {
 
     /// Returns the value of the `fill` attribute that paints with `brush`.
     ///
-    /// A pattern can embed a large bitmap, so it is defined once per brush,
-    /// no matter how often the brush is used. A brush whose bitmap cannot be
-    /// drawn paints nothing.
-    pub fn fill(&mut self, brush: &Arc<Brush>) -> String {
-        let address = Arc::as_ptr(brush).addr();
-        if let Some((_, fill)) = self.fills.get(&address) {
+    /// A pattern can embed a large bitmap, so it is only defined again if the
+    /// bitmap takes other colors from `palette`, no matter how often the brush
+    /// is used. A brush whose bitmap cannot be drawn paints nothing.
+    ///
+    /// Only call this for an element that is added to the document, because
+    /// adding it checks the size.
+    pub fn fill(
+        &mut self,
+        brush: &Arc<Brush>,
+        palette: Option<&crate::converter::SharedPalette>,
+    ) -> String {
+        let colors = match brush.as_ref() {
+            Brush::DIBPatternPT { brush_hatch, .. } => {
+                PaletteColors::new(brush_hatch, palette)
+            }
+            _ => None,
+        };
+        let key = (Arc::as_ptr(brush).addr(), colors);
+        if let Some((_, fill)) = self.fills.get(&key) {
             return fill.clone();
         }
 
-        let fill = match Fill::try_from(brush.as_ref()) {
+        let colors = key.1.as_ref();
+        let fill = match Fill::try_from((brush.as_ref(), colors)) {
             Ok(Fill::Pattern { pattern }) => {
+                if let Some(colors) = colors {
+                    colors.warn_if_incomplete(&mut self.log_limit);
+                }
+
                 url_string(&self.define_with_id("defs", pattern))
             }
             Ok(Fill::Value { value }) => return value,
@@ -175,7 +194,7 @@ impl Document {
                 Fill::NONE.to_owned()
             }
         };
-        self.fills.insert(address, (Arc::downgrade(brush), fill.clone()));
+        self.fills.insert(key, (Arc::downgrade(brush), fill.clone()));
 
         fill
     }
@@ -268,17 +287,22 @@ impl Fill {
     }
 }
 
-impl TryFrom<&Brush> for Fill {
+impl TryFrom<(&Brush, Option<&PaletteColors>)> for Fill {
     type Error = crate::parser::ParseError;
 
-    fn try_from(v: &Brush) -> Result<Self, Self::Error> {
-        let fill = match v {
+    fn try_from(
+        (brush, colors): (&Brush, Option<&PaletteColors>),
+    ) -> Result<Self, Self::Error> {
+        let fill = match brush {
             Brush::DIBPatternPT { brush_hatch, .. } => {
                 let header = &brush_hatch.dib_header_info;
 
                 Fill::Pattern {
                     pattern: Self::image_pattern(
-                        &brush_hatch.into(),
+                        &crate::converter::Bitmap::from_dib(
+                            brush_hatch,
+                            colors,
+                        ),
                         header.width().to_string(),
                         header.height().to_string(),
                     ),

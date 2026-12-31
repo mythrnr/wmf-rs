@@ -59,12 +59,17 @@ fn wmf_binary(records: &[Vec<u8>]) -> Vec<u8> {
 }
 
 const META_CREATEBRUSHINDIRECT: u16 = 0x02FC;
+const META_CREATEPALETTE: u16 = 0x00F7;
 const META_CREATEREGION: u16 = 0x06FF;
 const META_DELETEOBJECT: u16 = 0x01F0;
 const META_DIBCREATEPATTERNBRUSH: u16 = 0x0142;
 const META_EOF: u16 = 0x0000;
 const META_RECTANGLE: u16 = 0x041B;
+const META_RESTOREDC: u16 = 0x0127;
+const META_SAVEDC: u16 = 0x001E;
 const META_SELECTOBJECT: u16 = 0x012D;
+const META_SELECTPALETTE: u16 = 0x0234;
+const META_SETPALENTRIES: u16 = 0x0037;
 const META_SETWINDOWEXT: u16 = 0x020C;
 /// MS-WMF defines no record with this low-order byte.
 const UNKNOWN: u16 = 0x0099;
@@ -73,9 +78,17 @@ const BLUE: [i16; 2] = [0x0000, 0x00FF];
 const GREEN: [i16; 2] = [0x7F00, 0x0000];
 const RED: [i16; 2] = [0x00FF, 0x0000];
 
+/// Colors in the order of a color table: blue, green, red and a reserved byte.
+const BLACK: [u8; 4] = [0; 4];
+const WHITE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0x00];
+
 fn create_brush(color: [i16; 2]) -> Vec<u8> {
     // BrushStyle BS_SOLID, ColorRef, BrushHatch
     record(META_CREATEBRUSHINDIRECT, &[0, color[0], color[1], 0])
+}
+
+fn create_palette(colors: &[[u8; 4]]) -> Vec<u8> {
+    palette_record(META_CREATEPALETTE, 0x0300, colors)
 }
 
 /// A pattern brush whose 24-bit bitmap has `rows` rows of 1000 bytes,
@@ -121,8 +134,35 @@ fn draw() -> Vec<u8> {
     record(META_RECTANGLE, &[10, 10, 0, 0])
 }
 
+/// A record that consists of a Palette Object, whose entries begin with red.
+fn palette_record(function: u16, start: u16, colors: &[[u8; 4]]) -> Vec<u8> {
+    let count = u16::try_from(colors.len()).expect("too many colors");
+    let mut params = [start.to_le_bytes(), count.to_le_bytes()].concat();
+    for [blue, green, red, _] in colors {
+        params.extend([*red, *green, *blue, 0]);
+    }
+
+    record_from_bytes(function, &params)
+}
+
+fn restore(saved_dc: i16) -> Vec<u8> {
+    record(META_RESTOREDC, &[saved_dc])
+}
+
+fn save() -> Vec<u8> {
+    record(META_SAVEDC, &[])
+}
+
 fn select(index: i16) -> Vec<u8> {
     record(META_SELECTOBJECT, &[index])
+}
+
+fn select_palette(index: i16) -> Vec<u8> {
+    record(META_SELECTPALETTE, &[index])
+}
+
+fn set_palette_entries(start: u16, colors: &[[u8; 4]]) -> Vec<u8> {
+    palette_record(META_SETPALENTRIES, start, colors)
 }
 
 fn wmf(number_of_objects: u16, records: &[Vec<u8>]) -> Vec<u8> {
@@ -286,4 +326,12 @@ fn convert_drives_custom_player() {
         .expect("conversion failed");
 
     assert_eq!(output, b"custom output");
+}
+
+/// Palettes can change while they are shared, which must not take this away.
+#[test]
+fn svg_player_can_be_shared_between_threads() {
+    fn assert_send_and_sync<T: Send + Sync>() {}
+
+    assert_send_and_sync::<wmf_core::converter::SVGPlayer>();
 }

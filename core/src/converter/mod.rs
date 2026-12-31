@@ -20,9 +20,12 @@ mod graphics_object;
 mod svg;
 
 #[cfg(feature = "svg")]
-use self::graphics_object::*;
-#[cfg(feature = "svg")]
 pub use self::svg::*;
+#[cfg(feature = "svg")]
+use self::{
+    bitmap::{PaletteColors, SharedPalette},
+    graphics_object::*,
+};
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
 pub enum ConvertError {

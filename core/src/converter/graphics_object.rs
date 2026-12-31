@@ -1,14 +1,13 @@
 use crate::imports::*;
 
-/// Brushes and regions can hold megabytes of data, and fonts own strings, so
+/// Brushes, palettes and regions can hold much data, and fonts own strings, so
 /// they are shared by everything that uses them.
 #[derive(Clone, Debug)]
 pub enum GraphicsObject {
     Brush(Arc<crate::parser::Brush>),
     Font(Arc<crate::parser::Font>),
     Null,
-    /// Without its colors, because nothing is drawn with a palette.
-    Palette,
+    Palette(Arc<crate::converter::SharedPalette>),
     Pen(crate::parser::Pen),
     Region(Arc<crate::parser::Region>),
 }
@@ -88,6 +87,7 @@ impl GraphicsObjects {
 pub struct SelectedGraphicsObject {
     pub brush: Arc<crate::parser::Brush>,
     pub font: Arc<crate::parser::Font>,
+    pub palette: Option<Arc<crate::converter::SharedPalette>>,
     pub pen: crate::parser::Pen,
 }
 
@@ -117,6 +117,7 @@ impl Default for SelectedGraphicsObject {
                 facename: "System".to_owned(),
                 fallback_facename: vec![],
             }),
+            palette: None,
             pen: crate::parser::Pen {
                 style: crate::parser::PenStyleSubsection {
                     style: crate::parser::PenStyle::PS_SOLID,
@@ -140,6 +141,13 @@ impl SelectedGraphicsObject {
 
     pub fn set_font(&mut self, font: Arc<crate::parser::Font>) {
         self.font = font;
+    }
+
+    pub fn set_palette(
+        &mut self,
+        palette: Arc<crate::converter::SharedPalette>,
+    ) {
+        self.palette = palette.into();
     }
 
     pub fn set_pen(&mut self, pen: crate::parser::Pen) {

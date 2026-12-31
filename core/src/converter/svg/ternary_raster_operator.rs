@@ -18,13 +18,24 @@ enum Source {
 }
 
 impl Source {
-    /// Convert the source bitmap into a converter::Bitmap
+    /// Convert the source bitmap into a converter::Bitmap, with the colors
+    /// that it takes from `palette`
     fn into_bitmap(
         self,
+        palette: Option<&crate::converter::SharedPalette>,
+        log_limit: &mut LogLimit,
     ) -> Result<crate::converter::Bitmap, crate::parser::ParseError> {
         match self {
             Source::Bitmap16(data) => (&data).try_into(),
-            Source::DeviceIndependentBitmap(data) => Ok(data.into()),
+            Source::DeviceIndependentBitmap(data) => {
+                let colors =
+                    crate::converter::PaletteColors::new(&data, palette);
+                if let Some(colors) = &colors {
+                    colors.warn_if_incomplete(log_limit);
+                }
+
+                Ok(crate::converter::Bitmap::from_dib(&data, colors.as_ref()))
+            }
         }
     }
 
@@ -50,6 +61,7 @@ pub struct TernaryRasterOperator {
     operation: TernaryRasterOperation,
     destination: Destination,
     brush: Arc<crate::parser::Brush>,
+    palette: Option<Arc<crate::converter::SharedPalette>>,
     source: Option<Source>,
     source_part: Option<SourcePart>,
 }
@@ -60,7 +72,14 @@ impl TernaryRasterOperator {
         destination: Destination,
         brush: Arc<crate::parser::Brush>,
     ) -> Self {
-        Self { operation, destination, brush, source: None, source_part: None }
+        Self {
+            operation,
+            destination,
+            brush,
+            palette: None,
+            source: None,
+            source_part: None,
+        }
     }
 }
 
@@ -121,9 +140,18 @@ impl TernaryRasterOperator {
         Some(Node::new("g").add(source).add(pattern))
     }
 
+    /// Sets the palette that the bitmaps and the brush refer to
+    pub fn palette(
+        mut self,
+        palette: Option<Arc<crate::converter::SharedPalette>>,
+    ) -> Self {
+        self.palette = palette;
+        self
+    }
+
     /// Generate a rectangle filled with the pattern brush
     fn pattern_rect(&self, document: &mut Document) -> Node {
-        let fill = document.fill(&self.brush);
+        let fill = document.fill(&self.brush, self.palette.as_deref());
 
         self.rect(fill)
     }
@@ -260,7 +288,7 @@ impl TernaryRasterOperator {
         let source = self.source.take()?;
         let size = source.size();
 
-        match source.into_bitmap() {
+        match source.into_bitmap(self.palette.as_deref(), log_limit) {
             Ok(bitmap) => Some(self.destination.image(
                 bitmap.as_data_url(),
                 size,

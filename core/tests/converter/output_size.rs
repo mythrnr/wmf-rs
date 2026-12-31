@@ -233,6 +233,7 @@ fn repeated_region_outlines_are_limited() {
 fn memory_use_follows_the_size_of_input_and_output() {
     struct TestCase {
         desc: &'static str,
+        number_of_objects: u16,
         records: Vec<Vec<u8>>,
     }
 
@@ -254,13 +255,29 @@ fn memory_use_follows_the_size_of_input_and_output() {
     let cases = [
         TestCase {
             desc: "Characters that are positioned one by one",
+            number_of_objects: 0,
             records: vec![spaced_text(1000); 200],
         },
-        TestCase { desc: "Bitmap with 1 bit per pixel", records: vec![bitmap] },
+        TestCase {
+            desc: "Bitmap with 1 bit per pixel",
+            number_of_objects: 0,
+            records: vec![bitmap],
+        },
+        TestCase {
+            desc: "Palettes that are deleted",
+            number_of_objects: 1,
+            records: vec![[super::create_palette(&[]), delete(0)]; 1025]
+                .concat(),
+        },
+        TestCase {
+            desc: "Palettes that do not fit into the object table",
+            number_of_objects: 0,
+            records: vec![super::create_palette(&[]); 1025],
+        },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let (svg, heap) = convert(0, &case.records);
+        let (svg, heap) = convert(case.number_of_objects, &case.records);
         let input: usize = case.records.iter().map(Vec::len).sum();
         let limit = 4 * (input + svg.len());
 
