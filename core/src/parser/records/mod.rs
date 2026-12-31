@@ -256,12 +256,10 @@ fn check_lower_byte_matches(
     record_function: u16,
     record_type: crate::parser::RecordType,
 ) -> Result<(), crate::parser::ParseError> {
-    const LOWER_BYTE_MASK: u16 = 0x00FF;
-
     crate::parser::ParseError::expect_eq(
         "record_function (low byte)",
-        record_function & LOWER_BYTE_MASK,
-        (record_type as u16) & LOWER_BYTE_MASK,
+        record_function & crate::parser::RecordType::LOWER_BYTE_MASK,
+        (record_type as u16) & crate::parser::RecordType::LOWER_BYTE_MASK,
     )
 }
 

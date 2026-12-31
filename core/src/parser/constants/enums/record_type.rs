@@ -270,3 +270,82 @@ pub enum RecordType {
 }
 
 crate::parser::constants::impl_parser!(RecordType, u16);
+
+impl RecordType {
+    /// Selects the byte of a RecordFunction field that identifies the record
+    /// type.
+    pub(crate) const LOWER_BYTE_MASK: u16 = 0x00FF;
+
+    /// Returns the type of a record by its RecordFunction field, or [`None`]
+    /// if no such type is defined.
+    ///
+    /// Only the low-order byte has to match. The high-order byte can describe
+    /// the parameters of a record, but it does not change the type. The
+    /// exception is [`META_EOF`](Self::META_EOF), whose RecordFunction field
+    /// MUST be 0x0000.
+    #[must_use]
+    pub fn from_record_function(record_function: u16) -> Option<Self> {
+        use strum::IntoEnumIterator;
+
+        Self::from_repr(record_function).or_else(|| {
+            let lower_byte = record_function & Self::LOWER_BYTE_MASK;
+
+            Self::iter()
+                .filter(|v| !matches!(v, Self::META_EOF))
+                .find(|v| *v as u16 & Self::LOWER_BYTE_MASK == lower_byte)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn from_record_function_ignores_the_high_order_byte() {
+        use strum::IntoEnumIterator;
+
+        for expected in super::RecordType::iter() {
+            let record_function = expected as u16;
+
+            assert_eq!(
+                super::RecordType::from_record_function(record_function),
+                Some(expected),
+                "{record_function:#06X}",
+            );
+
+            if matches!(expected, super::RecordType::META_EOF) {
+                continue;
+            }
+
+            for high_order_bits in [0x0000, 0x0100, 0x7F00, 0xFF00] {
+                let record_function = high_order_bits
+                    | (record_function & super::RecordType::LOWER_BYTE_MASK);
+
+                assert_eq!(
+                    super::RecordType::from_record_function(record_function),
+                    Some(expected),
+                    "{record_function:#06X}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn from_record_function_rejects_undefined_types() {
+        for (desc, record_function) in [
+            ("Undefined low-order byte", 0x0099),
+            ("Undefined low-order byte, high-order byte is not zero", 0x0299),
+            ("High-order byte of a type without its low-order byte", 0x06FE),
+            ("Low-order byte of META_EOF, high-order byte is not zero", 0x0100),
+            (
+                "Low-order byte of META_EOF, high-order byte has all bits",
+                0xFF00,
+            ),
+        ] {
+            assert_eq!(
+                super::RecordType::from_record_function(record_function),
+                None,
+                "{desc}",
+            );
+        }
+    }
+}
