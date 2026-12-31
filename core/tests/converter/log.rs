@@ -37,6 +37,39 @@ fn create_and_delete_font(clip_precision: u8, pitch_and_family: u8) -> Vec<u8> {
     records
 }
 
+/// A bitmap of 2x1 pixels with 2 bits each, a depth that no DIB can have.
+fn bitmap16_with_2_bits() -> Vec<u8> {
+    // Type, Width, Height, WidthBytes, Planes and BitsPixel, Bits
+    [0_u16, 2, 1, 2, 0x0201, 0].into_iter().flat_map(u16::to_le_bytes).collect()
+}
+
+fn bit_blt_bitmap16() -> Vec<u8> {
+    let mut params =
+        (TernaryRasterOperation::SRCCOPY as u32).to_le_bytes().to_vec();
+    params.extend([0; 12]); // YSrc, XSrc, Height, Width, YDest, XDest
+    params.extend(bitmap16_with_2_bits());
+
+    record_from_bytes(RecordType::META_BITBLT as u16, &params)
+}
+
+/// Defines a pattern brush, draws two rectangles with it, and deletes it
+/// again.
+fn draw_with_bitmap16_brush() -> Vec<u8> {
+    let mut params = bitmap16_with_2_bits();
+    params.truncate(10);
+    params.extend([0; 4 + 18]); // Rest of the Bitmap16, Reserved
+    params.extend([0; 2]); // Pattern
+
+    [
+        record_from_bytes(RecordType::META_CREATEPATTERNBRUSH as u16, &params),
+        super::select(0),
+        super::draw(),
+        super::draw(),
+        super::delete(0),
+    ]
+    .concat()
+}
+
 #[test]
 fn records_do_not_flood_the_log() {
     struct TestCase {
@@ -101,6 +134,18 @@ fn records_do_not_flood_the_log() {
             desc: "Raster operation that is not implemented",
             records: bit_blt(TernaryRasterOperation::D),
             number_of_objects: 0,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap of a depth that is not drawn",
+            records: bit_blt_bitmap16(),
+            number_of_objects: 0,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Pattern brush with a bitmap of a depth that is not drawn",
+            records: draw_with_bitmap16_brush(),
+            number_of_objects: 1,
             expected_events: 1,
         },
         TestCase {

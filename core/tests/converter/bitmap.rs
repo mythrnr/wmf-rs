@@ -473,7 +473,7 @@ fn debug_output_leaves_out_pixels() {
         height: 1,
         width_bytes: 2,
         planes: 1,
-        bits_pixel: wmf_core::parser::BitCount::BI_BITCOUNT_3,
+        bits_pixel: 8,
         bits: vec![1, 2],
     };
     let record = wmf_core::parser::META_CREATEPATTERNBRUSH {
@@ -498,7 +498,7 @@ fn debug_output_leaves_out_pixels() {
         (
             format!("{bitmap16:?}"),
             "Bitmap16 { typ: 0, width: 2, height: 1, width_bytes: 2, planes: \
-             1, bits_pixel: BI_BITCOUNT_3, bits: \"[u8; 2]\" }",
+             1, bits_pixel: 8, bits: \"[u8; 2]\" }",
         ),
         (
             format!("{:?}", BitmapBuffer { a_data: vec![0; 5] }),
@@ -509,9 +509,8 @@ fn debug_output_leaves_out_pixels() {
             "META_CREATEPATTERNBRUSH { record_size: RecordSize(size: \
              0x00000000, consumed_bytes: 0), record_function: 0, bitmap16: \
              Bitmap16 { typ: 0, width: 2, height: 1, width_bytes: 2, planes: \
-             1, bits_pixel: BI_BITCOUNT_3, bits: \"[u8; 2]\" }, reserved: [0, \
-             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], pattern: \
-             \"[u8; 3]\" }",
+             1, bits_pixel: 8, bits: \"[u8; 2]\" }, reserved: [0, 0, 0, 0, 0, \
+             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], pattern: \"[u8; 3]\" }",
         ),
     ] {
         assert_eq!(actual, expected);

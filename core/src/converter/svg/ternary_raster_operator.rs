@@ -1,9 +1,12 @@
 use crate::{
-    converter::svg::{
-        document::Document,
-        node::Node,
-        placement::{Destination, SourcePart},
-        util::url_string,
+    converter::{
+        log_limit::LogLimit,
+        svg::{
+            document::Document,
+            node::Node,
+            placement::{Destination, SourcePart},
+            util::url_string,
+        },
     },
     imports::*,
     parser::{DeviceIndependentBitmap, TernaryRasterOperation},
@@ -16,15 +19,12 @@ enum Source {
 
 impl Source {
     /// Convert the source bitmap into a converter::Bitmap
-    fn into_bitmap(self) -> crate::converter::Bitmap {
+    fn into_bitmap(
+        self,
+    ) -> Result<crate::converter::Bitmap, crate::parser::ParseError> {
         match self {
-            Source::Bitmap16(data) => {
-                let bitmap = DeviceIndependentBitmap::from(data);
-                crate::converter::Bitmap::from(bitmap)
-            }
-            Source::DeviceIndependentBitmap(data) => {
-                crate::converter::Bitmap::from(data)
-            }
+            Source::Bitmap16(data) => (&data).try_into(),
+            Source::DeviceIndependentBitmap(data) => Ok(data.into()),
         }
     }
 
@@ -110,12 +110,15 @@ impl TernaryRasterOperator {
         mut self,
         document: &mut Document,
         blend_mode: &str,
-    ) -> Node {
-        let source =
-            Self::blended(self.source_image_inverted(document), blend_mode);
+        log_limit: &mut LogLimit,
+    ) -> Option<Node> {
+        let source = Self::blended(
+            self.source_image_inverted(document, log_limit)?,
+            blend_mode,
+        );
         let pattern = Self::blended(self.pattern_rect(document), blend_mode);
 
-        Node::new("g").add(source).add(pattern)
+        Some(Node::new("g").add(source).add(pattern))
     }
 
     /// Generate a rectangle filled with the pattern brush
@@ -132,7 +135,7 @@ impl TernaryRasterOperator {
     pub fn run(
         mut self,
         document: &mut Document,
-        log_limit: &mut crate::converter::log_limit::LogLimit,
+        log_limit: &mut LogLimit,
     ) -> Option<Node> {
         if self.operation.use_source() && self.source.is_none() {
             if log_limit.allow() {
@@ -149,23 +152,25 @@ impl TernaryRasterOperator {
         let result: Node = match self.operation {
             TernaryRasterOperation::BLACKNESS => self.black_rect(),
             TernaryRasterOperation::WHITENESS => self.white_rect(),
-            TernaryRasterOperation::SRCCOPY => self.source_image(),
+            TernaryRasterOperation::SRCCOPY => self.source_image(log_limit)?,
             TernaryRasterOperation::PATCOPY => self.pattern_rect(document),
             TernaryRasterOperation::NOTSRCCOPY => {
-                self.source_image_inverted(document)
+                self.source_image_inverted(document, log_limit)?
             }
             TernaryRasterOperation::SRCPAINT => {
-                self.source_image_blended(Self::BLEND_OR)
+                Self::blended(self.source_image(log_limit)?, Self::BLEND_OR)
             }
             TernaryRasterOperation::SRCAND => {
-                self.source_image_blended(Self::BLEND_AND)
+                Self::blended(self.source_image(log_limit)?, Self::BLEND_AND)
             }
             TernaryRasterOperation::SRCINVERT => {
-                self.source_image_blended(Self::BLEND_XOR)
+                Self::blended(self.source_image(log_limit)?, Self::BLEND_XOR)
             }
             TernaryRasterOperation::SRCERASE => {
                 // S & ~D: no exact SVG equivalent; render
                 // source as approximation
+                let image = self.source_image(log_limit)?;
+
                 if log_limit.allow() {
                     info!(
                         "SRCERASE (S & ~D): approximated as source copy \
@@ -173,11 +178,13 @@ impl TernaryRasterOperator {
                     );
                 }
 
-                self.source_image()
+                image
             }
             TernaryRasterOperation::NOTSRCERASE => {
                 // ~(S | D): no exact SVG equivalent; render
                 // inverted source as approximation
+                let image = self.source_image_inverted(document, log_limit)?;
+
                 if log_limit.allow() {
                     info!(
                         "NOTSRCERASE ~(S | D): approximated as inverted \
@@ -185,7 +192,7 @@ impl TernaryRasterOperator {
                     );
                 }
 
-                self.source_image_inverted(document)
+                image
             }
             TernaryRasterOperation::DSTINVERT => {
                 // ~D: white rect + difference blend to
@@ -199,19 +206,23 @@ impl TernaryRasterOperator {
             TernaryRasterOperation::MERGECOPY => {
                 // P & S: overlay pattern on source with
                 // multiply blend (P * S approximates P & S)
-                self.source_with_pattern(document, Self::BLEND_AND)
+                self.source_with_pattern(document, Self::BLEND_AND, log_limit)?
             }
             TernaryRasterOperation::MERGEPAINT => {
                 // ~S | D: inverted source + screen blend
                 Self::blended(
-                    self.source_image_inverted(document),
+                    self.source_image_inverted(document, log_limit)?,
                     Self::BLEND_OR,
                 )
             }
             TernaryRasterOperation::PATPAINT => {
                 // P | ~S | D: combine inverted source and
                 // pattern, both screened onto destination
-                self.inverted_source_with_pattern(document, Self::BLEND_OR)
+                self.inverted_source_with_pattern(
+                    document,
+                    Self::BLEND_OR,
+                    log_limit,
+                )?
             }
             TernaryRasterOperation::PN => {
                 // ~P: inverted pattern
@@ -243,28 +254,42 @@ impl TernaryRasterOperator {
         self
     }
 
-    /// Render the source bitmap as an image
-    fn source_image(&mut self) -> Node {
-        let source = self.source.take().unwrap();
+    /// Render the source bitmap as an image, unless it has a depth that
+    /// cannot be drawn
+    fn source_image(&mut self, log_limit: &mut LogLimit) -> Option<Node> {
+        let source = self.source.take()?;
         let size = source.size();
 
-        self.destination.image(
-            source.into_bitmap().as_data_url(),
-            size,
-            self.source_part.as_ref(),
-        )
-    }
+        match source.into_bitmap() {
+            Ok(bitmap) => Some(self.destination.image(
+                bitmap.as_data_url(),
+                size,
+                self.source_part.as_ref(),
+            )),
+            Err(err) => {
+                if log_limit.allow() {
+                    warn!(
+                        %err,
+                        operation = ?self.operation,
+                        "TernaryRasterOperation is skipped because its source \
+                         bitmap cannot be drawn",
+                    );
+                }
 
-    /// Render the source bitmap with a blend mode
-    fn source_image_blended(mut self, blend_mode: &str) -> Node {
-        Self::blended(self.source_image(), blend_mode)
+                None
+            }
+        }
     }
 
     /// Render the source bitmap with color inversion
-    fn source_image_inverted(&mut self, document: &mut Document) -> Node {
-        let filter = Self::create_invert_filter(document);
+    fn source_image_inverted(
+        &mut self,
+        document: &mut Document,
+        log_limit: &mut LogLimit,
+    ) -> Option<Node> {
+        let image = self.source_image(log_limit)?;
 
-        self.source_image().set_string("filter", filter)
+        Some(image.set_string("filter", Self::create_invert_filter(document)))
     }
 
     /// Draws only `part` of the source bitmap
@@ -277,20 +302,23 @@ impl TernaryRasterOperator {
     /// given blend mode. Used for operations like MERGECOPY
     /// (P & S) where both source and pattern interact.
     fn source_with_pattern(
-        self,
+        mut self,
         document: &mut Document,
         blend_mode: &str,
-    ) -> Node {
+        log_limit: &mut LogLimit,
+    ) -> Option<Node> {
+        let source = Self::blended(self.source_image(log_limit)?, blend_mode);
         let pattern = self.pattern_rect(document);
-        let source = self.source_image_blended(blend_mode);
 
         // Isolate the group so the blend mode only applies
         // between the source and the pattern, not the
         // destination underneath.
-        Node::new("g")
-            .set_string("style", "isolation: isolate;")
-            .add(pattern)
-            .add(source)
+        Some(
+            Node::new("g")
+                .set_string("style", "isolation: isolate;")
+                .add(pattern)
+                .add(source),
+        )
     }
 
     /// Generate a white-filled rectangle

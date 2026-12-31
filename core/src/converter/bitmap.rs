@@ -265,12 +265,6 @@ impl From<crate::parser::DeviceIndependentBitmap> for Bitmap {
     }
 }
 
-impl From<&crate::parser::Bitmap16> for Bitmap {
-    fn from(v: &crate::parser::Bitmap16) -> Self {
-        Self::from_parts(&v.into(), &Colors::Null, &v.bits)
-    }
-}
-
 impl From<&crate::parser::DeviceIndependentBitmap> for Bitmap {
     fn from(dib: &crate::parser::DeviceIndependentBitmap) -> Self {
         Self::from_parts(
@@ -278,6 +272,17 @@ impl From<&crate::parser::DeviceIndependentBitmap> for Bitmap {
             &dib.colors,
             &dib.bitmap_buffer.a_data,
         )
+    }
+}
+
+/// Fails if the bitmap has a depth that a DIB cannot have.
+impl TryFrom<&crate::parser::Bitmap16> for Bitmap {
+    type Error = crate::parser::ParseError;
+
+    fn try_from(v: &crate::parser::Bitmap16) -> Result<Self, Self::Error> {
+        let (header_info, colors) = v.dib_header_and_colors()?;
+
+        Ok(Self::from_parts(&header_info, &colors, &v.bits))
     }
 }
 
