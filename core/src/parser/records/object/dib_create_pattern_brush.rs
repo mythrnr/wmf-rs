@@ -45,24 +45,34 @@ impl META_DIBCREATEPATTERNBRUSH {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::read_with;
+        use crate::parser::records::{discard_bytes, read_field, read_with};
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_DIBCREATEPATTERNBRUSH,
         )?;
 
-        let mut style =
-            read_with(buf, &mut record_size, crate::parser::BrushStyle::parse)?;
-        let color_usage = Self::effective_color_usage(
-            style,
-            read_with(buf, &mut record_size, crate::parser::ColorUsage::parse)?,
-        );
+        let style: u16 = read_field(buf, &mut record_size)?;
+        let style = match crate::parser::BrushStyle::from_repr(style) {
+            Some(v @ crate::parser::BrushStyle::BS_PATTERN) => v,
+            _ => crate::parser::BrushStyle::BS_DIBPATTERNPT,
+        };
+        let color_usage = match Self::implied_color_usage(style) {
+            Some(v) => {
+                discard_bytes(
+                    buf,
+                    &mut record_size,
+                    size_of::<crate::parser::ColorUsage>(),
+                )?;
 
-        if !matches!(style, crate::parser::BrushStyle::BS_PATTERN) {
-            style = crate::parser::BrushStyle::BS_DIBPATTERNPT;
-        }
-
+                v
+            }
+            None => read_with(
+                buf,
+                &mut record_size,
+                crate::parser::ColorUsage::parse,
+            )?,
+        };
         let target = read_with(buf, &mut record_size, |b| {
             crate::parser::DeviceIndependentBitmap::parse_with_color_usage(
                 b,
@@ -79,25 +89,22 @@ impl META_DIBCREATEPATTERNBRUSH {
 impl META_DIBCREATEPATTERNBRUSH {
     pub fn create_brush(&self) -> crate::parser::Brush {
         crate::parser::Brush::DIBPatternPT {
-            color_usage: Self::effective_color_usage(
-                self.style,
-                self.color_usage,
-            ),
+            color_usage: Self::implied_color_usage(self.style)
+                .unwrap_or(self.color_usage),
             brush_hatch: self.target.clone(),
         }
     }
 
-    /// Returns how the colors are used, which the ColorUsage field does not
-    /// decide for BS_PATTERN.
-    fn effective_color_usage(
+    /// Returns how the colors are used if `style` decides it, regardless of
+    /// the contents of the ColorUsage field.
+    fn implied_color_usage(
         style: crate::parser::BrushStyle,
-        color_usage: crate::parser::ColorUsage,
-    ) -> crate::parser::ColorUsage {
+    ) -> Option<crate::parser::ColorUsage> {
         match style {
             crate::parser::BrushStyle::BS_PATTERN => {
-                crate::parser::ColorUsage::DIB_RGB_COLORS
+                Some(crate::parser::ColorUsage::DIB_RGB_COLORS)
             }
-            _ => color_usage,
+            _ => None,
         }
     }
 }
@@ -149,6 +156,112 @@ mod tests {
             };
 
             assert_eq!(color_usage as u16, expected_usage as u16);
+        }
+    }
+
+    #[test]
+    fn color_usage_decides_how_the_color_table_is_read() {
+        // The 2 entries of the table have 3 bytes for DIB_RGB_COLORS and 2
+        // bytes for DIB_PAL_COLORS. DIB_PAL_INDICES has no table.
+        for (style, usage, expected) in [
+            (0x0003_u16, 0x0000_u16, [6, 7, 8, 9]),
+            (0x0003, 0x0001, [6, 7, 8, 9]),
+            (0x0003, 0x0003, [6, 7, 8, 9]),
+            (0x0006, 0x0000, [6, 7, 8, 9]),
+            (0x0006, 0x0001, [4, 5, 6, 7]),
+            (0x0006, 0x0002, [0, 1, 2, 3]),
+            (0x000A, 0x0000, [6, 7, 8, 9]),
+            (0x000A, 0x0001, [4, 5, 6, 7]),
+        ] {
+            let mut payload = crate::imports::Vec::new();
+            payload.extend(style.to_le_bytes());
+            payload.extend(usage.to_le_bytes());
+            // A bitmap of 1 x 1 pixels with 1 bit
+            for value in [12_u16, 0, 1, 1, 1, 1] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.extend(0..10_u8);
+
+            let data = build_record(
+                3 + payload.len() as u32 / 2,
+                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let record =
+                META_DIBCREATEPATTERNBRUSH::parse(&mut reader, rs, rf).unwrap();
+
+            assert_eq!(
+                record.target.bitmap_buffer.a_data, expected,
+                "Style {style:#06X}, ColorUsage {usage:#06X}",
+            );
+        }
+    }
+
+    #[test]
+    fn parse_truncated() {
+        // Ends before and in Style, and before and in ColorUsage.
+        for payload in [&[][..], &[0x03], &[0x03, 0x00], &[0x03, 0x00, 0x01]] {
+            let data = build_record(
+                3 + 10,
+                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let err = META_DIBCREATEPATTERNBRUSH::parse(&mut reader, rs, rf)
+                .unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{payload:?}: {err:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn undefined_values_are_replaced_or_rejected() {
+        use BrushStyle::{BS_DIBPATTERNPT, BS_PATTERN};
+        use ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
+
+        // The smallest and the largest undefined values
+        const STYLES: [u16; 2] = [0x000A, 0xFFFF];
+        const USAGES: [u16; 2] = [0x0003, 0xFFFF];
+
+        for (style, usage, expected) in [
+            (0x0003, USAGES[0], Some((BS_PATTERN, DIB_RGB_COLORS))),
+            (0x0003, USAGES[1], Some((BS_PATTERN, DIB_RGB_COLORS))),
+            (STYLES[0], 0x0000, Some((BS_DIBPATTERNPT, DIB_RGB_COLORS))),
+            (STYLES[1], 0x0001, Some((BS_DIBPATTERNPT, DIB_PAL_COLORS))),
+            (0x0000, USAGES[0], None),
+            (0x0006, USAGES[0], None),
+            (0x0006, USAGES[1], None),
+            (STYLES[0], USAGES[0], None),
+        ] {
+            let mut payload = crate::imports::Vec::new();
+            payload.extend(style.to_le_bytes());
+            payload.extend(usage.to_le_bytes());
+            // A bitmap of 1 x 1 pixels with 24 bits
+            for value in [12_u16, 0, 1, 1, 1, 24, 0, 0] {
+                payload.extend(value.to_le_bytes());
+            }
+
+            let data = build_record(
+                3 + payload.len() as u32 / 2,
+                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                &payload,
+            );
+            let (rs, rf, mut reader) = parse_record_header(&data);
+            let actual = META_DIBCREATEPATTERNBRUSH::parse(&mut reader, rs, rf)
+                .ok()
+                .map(|record| (record.style, record.color_usage));
+
+            assert_eq!(
+                actual, expected,
+                "Style {style:#06X}, ColorUsage {usage:#06X}",
+            );
         }
     }
 }
