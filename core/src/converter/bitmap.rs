@@ -86,11 +86,23 @@ impl Bitmap {
 }
 
 impl Bitmap {
+    /// Wraps a Bitmap16 in a BMP file. `colors` is its color table, which
+    /// defaults to the colors that are known without a device context.
+    pub(crate) fn from_bitmap16(
+        bitmap: &crate::parser::Bitmap16,
+        colors: Option<&BitmapColors>,
+    ) -> Result<Self, crate::parser::ParseError> {
+        let header_info = bitmap.try_into()?;
+        let colors = colors.map(|colors| colors.to_color_table(&header_info));
+
+        Ok(Self::from_dib(&bitmap.to_dib(colors)?, None))
+    }
+
     /// Wraps a DIB in a BMP file, with `colors` as its color table if they are
     /// given.
     pub(crate) fn from_dib(
         dib: &crate::parser::DeviceIndependentBitmap,
-        colors: Option<&PaletteColors>,
+        colors: Option<&BitmapColors>,
     ) -> Self {
         let header_info = &dib.dib_header_info;
         let data = &dib.bitmap_buffer.a_data;
@@ -290,18 +302,17 @@ impl From<crate::parser::DeviceIndependentBitmap> for Bitmap {
 /// Palette indices become black, because the palette is not known.
 impl From<&crate::parser::DeviceIndependentBitmap> for Bitmap {
     fn from(dib: &crate::parser::DeviceIndependentBitmap) -> Self {
-        Self::from_dib(dib, PaletteColors::new(dib, None).as_ref())
+        Self::from_dib(dib, BitmapColors::from_dib(dib, None).as_ref())
     }
 }
 
-/// Fails if the bitmap has a depth that a DIB cannot have.
+/// Fails for the same bitmaps as the conversion into a
+/// `DeviceIndependentBitmap`, and uses the same colors.
 impl TryFrom<&crate::parser::Bitmap16> for Bitmap {
     type Error = crate::parser::ParseError;
 
     fn try_from(v: &crate::parser::Bitmap16) -> Result<Self, Self::Error> {
-        let (header_info, colors) = v.dib_header_and_colors()?;
-
-        Ok(Self::from_parts(&header_info, &colors, &v.bits))
+        Self::from_bitmap16(v, None)
     }
 }
 
@@ -364,14 +375,44 @@ impl From<(ColorRef, HatchStyle)> for Bitmap {
     }
 }
 
-/// The colors that a DIB takes from a palette, as red, green and blue. An index
-/// has no color if the palette has no entry for it, or one without a color.
+/// The colors that a bitmap takes from a device context, as red, green and
+/// blue. An index has no color if the palette has no entry for it, or one
+/// without a color.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct PaletteColors(Vec<Option<[u8; 3]>>);
+pub struct BitmapColors(Vec<Option<[u8; 3]>>);
 
-impl PaletteColors {
+impl BitmapColors {
+    /// Returns `None` if the pixels of `bitmap` do not refer to
+    /// `context_colors`, if they refer to a palette and none is selected, or if
+    /// a DIB cannot have the size or the depth of `bitmap`.
+    #[cfg(feature = "svg")]
+    pub fn from_bitmap16(
+        bitmap: &crate::parser::Bitmap16,
+        context_colors: &ContextColors,
+    ) -> Option<Self> {
+        let header_info = BitmapInfoHeader::try_from(bitmap).ok()?;
+        let colors = match header_info.bit_count() {
+            crate::parser::BitCount::BI_BITCOUNT_1 => {
+                crate::parser::Bitmap16::monochrome_colors(
+                    &context_colors.text,
+                    &context_colors.background,
+                )
+                .map(Some)
+                .to_vec()
+            }
+            crate::parser::BitCount::BI_BITCOUNT_3 => {
+                let palette = context_colors.palette.as_ref()?;
+
+                (0..=0xFF).map(|index| palette.color(index)).collect()
+            }
+            _ => return None,
+        };
+
+        Some(Self(colors))
+    }
+
     /// Returns `None` if the pixels of `dib` do not refer to a palette.
-    pub fn new(
+    pub fn from_dib(
         dib: &crate::parser::DeviceIndependentBitmap,
         palette: Option<&SharedPalette>,
     ) -> Option<Self> {
@@ -403,7 +444,7 @@ impl PaletteColors {
     }
 }
 
-impl PaletteColors {
+impl BitmapColors {
     /// Returns the color table of a DIB with the given header. Indices without
     /// a color become black.
     fn to_color_table(&self, header_info: &BitmapInfoHeader) -> Colors {
@@ -445,6 +486,15 @@ impl PaletteColors {
             );
         }
     }
+}
+
+/// The colors of a device context that bitmaps can refer to.
+#[cfg(feature = "svg")]
+#[derive(Clone, Debug)]
+pub struct ContextColors {
+    pub background: ColorRef,
+    pub palette: Option<Arc<SharedPalette>>,
+    pub text: ColorRef,
 }
 
 /// The colors of a Palette Object. The bytes of an entry with a color are red,

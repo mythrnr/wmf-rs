@@ -23,9 +23,7 @@ pub struct BitmapInfoHeaderCore {
     /// This value MUST be in the BitCount Enumeration.
     ///
     /// MS-WMF allows every value of the enumeration, but the parser only
-    /// accepts 1, 4, 8 and 24 bits, because [Windows allows no others]. A
-    /// header that is made from a Bitmap16 Object can also have 0, 16 or 32
-    /// bits.
+    /// accepts 1, 4, 8 and 24 bits, because [Windows allows no others].
     ///
     /// [Windows allows no others]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapcoreheader
     pub bit_count: crate::parser::BitCount,

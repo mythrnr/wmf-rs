@@ -253,6 +253,15 @@ impl DeviceContext {
         }
     }
 
+    /// Returns the colors that bitmaps can refer to.
+    pub fn context_colors(&self) -> crate::converter::ContextColors {
+        crate::converter::ContextColors {
+            background: self.text_bk_color.clone(),
+            palette: self.object_selected.palette.clone(),
+            text: self.text_color.clone(),
+        }
+    }
+
     /// Returns the ascent and the descent as fractions of the em.
     ///
     /// They differ by script, so the charset selects the ratio:

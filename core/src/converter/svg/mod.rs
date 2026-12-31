@@ -490,9 +490,10 @@ impl SVGPlayer {
     }
 
     fn resolve_fill(&mut self) -> String {
-        let selected = &self.context_current.object_selected;
+        let context_colors = self.context_current.context_colors();
 
-        self.document.fill(&selected.brush, selected.palette.as_deref())
+        self.document
+            .fill(&self.context_current.object_selected.brush, &context_colors)
     }
 
     /// Resolve a brush from the object table by index.
@@ -508,9 +509,9 @@ impl SVGPlayer {
             });
         };
 
-        let palette = self.context_current.object_selected.palette.as_deref();
+        let context_colors = self.context_current.context_colors();
 
-        Ok(self.document.fill(brush, palette))
+        Ok(self.document.fill(brush, &context_colors))
     }
 
     /// Draws `text`, which has the given width and is aligned at `point`, with
@@ -569,6 +570,21 @@ impl SVGPlayer {
         self.push_element(record_number, element)
     }
 
+    /// Returns an operator that draws with the selected brush and the current
+    /// colors.
+    fn raster_operator(
+        &self,
+        operation: crate::parser::TernaryRasterOperation,
+        destination: Destination,
+    ) -> TernaryRasterOperator {
+        TernaryRasterOperator::new(
+            operation,
+            destination,
+            self.selected_brush().clone(),
+            self.context_current.context_colors(),
+        )
+    }
+
     /// Returns a rectangle, given in SVG units, without a color.
     fn rect_node(rect: &Rect) -> Node {
         Node::new("rect")
@@ -584,9 +600,7 @@ impl SVGPlayer {
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
         let bounds = operator.bounds();
-        let Some(elem) = operator
-            .palette(self.context_current.object_selected.palette.clone())
-            .run(&mut self.document, &mut self.log_limit)
+        let Some(elem) = operator.run(&mut self.document, &mut self.log_limit)
         else {
             return Ok(());
         };
@@ -855,10 +869,9 @@ impl crate::converter::Player for SVGPlayer {
             x_dest,
             ..
         }) = &record;
-        let operator = TernaryRasterOperator::new(
+        let operator = self.raster_operator(
             *raster_operation,
             self.bitmap_destination(*x_dest, *y_dest, *width, *height),
-            self.selected_brush().clone(),
         );
         let operator = match record {
             crate::parser::META_BITBLT::WithBitmap { target, .. } => {
@@ -1057,10 +1070,9 @@ impl crate::converter::Player for SVGPlayer {
             x_dest,
             ..
         }) = &record;
-        let operator = TernaryRasterOperator::new(
+        let operator = self.raster_operator(
             *raster_operation,
             self.bitmap_destination(*x_dest, *y_dest, *width, *height),
-            self.selected_brush().clone(),
         );
         let operator = match record {
             crate::parser::META_DIBBITBLT::WithBitmap { target, .. } => {
@@ -1099,7 +1111,7 @@ impl crate::converter::Player for SVGPlayer {
             x_dest,
             ..
         }) = &record;
-        let operator = TernaryRasterOperator::new(
+        let operator = self.raster_operator(
             *raster_operation,
             self.bitmap_destination(
                 *x_dest,
@@ -1107,7 +1119,6 @@ impl crate::converter::Player for SVGPlayer {
                 *dest_width,
                 *dest_height,
             ),
-            self.selected_brush().clone(),
         );
         let operator = match record {
             crate::parser::META_DIBSTRETCHBLT::WithBitmap {
@@ -2224,13 +2235,13 @@ impl crate::converter::Player for SVGPlayer {
                 as i16,
         };
 
-        let operator = TernaryRasterOperator::new(
-            crate::parser::TernaryRasterOperation::SRCCOPY,
-            Destination::new(&first, &last),
-            self.selected_brush().clone(),
-        )
-        .source_part(Self::dib_part(&dib, x_dib, y_dib, width, height))
-        .source_bitmap(dib);
+        let operator = self
+            .raster_operator(
+                crate::parser::TernaryRasterOperation::SRCCOPY,
+                Destination::new(&first, &last),
+            )
+            .source_part(Self::dib_part(&dib, x_dib, y_dib, width, height))
+            .source_bitmap(dib);
 
         self.run_raster_operator(record_number, operator)?;
 
@@ -2581,7 +2592,7 @@ impl crate::converter::Player for SVGPlayer {
             x_dest,
             ..
         }) = &record;
-        let operator = TernaryRasterOperator::new(
+        let operator = self.raster_operator(
             *raster_operation,
             self.bitmap_destination(
                 *x_dest,
@@ -2589,7 +2600,6 @@ impl crate::converter::Player for SVGPlayer {
                 *dest_width,
                 *dest_height,
             ),
-            self.selected_brush().clone(),
         );
         let operator = match record {
             crate::parser::META_STRETCHBLT::WithBitmap {
@@ -2638,13 +2648,15 @@ impl crate::converter::Player for SVGPlayer {
             ..
         } = record;
 
-        let operator = TernaryRasterOperator::new(
-            raster_operation,
-            self.bitmap_destination(x_dst, y_dst, dest_width, dest_height),
-            self.selected_brush().clone(),
-        )
-        .source_part(Self::dib_part(&dib, x_src, y_src, src_width, src_height))
-        .source_bitmap(dib);
+        let operator = self
+            .raster_operator(
+                raster_operation,
+                self.bitmap_destination(x_dst, y_dst, dest_width, dest_height),
+            )
+            .source_part(Self::dib_part(
+                &dib, x_src, y_src, src_width, src_height,
+            ))
+            .source_bitmap(dib);
 
         self.run_raster_operator(record_number, operator)?;
         Ok(self)

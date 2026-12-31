@@ -37,34 +37,48 @@ fn create_and_delete_font(clip_precision: u8, pitch_and_family: u8) -> Vec<u8> {
     records
 }
 
-/// A bitmap of 2x1 pixels with 2 bits each, a depth that no DIB can have.
-fn bitmap16_with_2_bits() -> Vec<u8> {
+/// A bitmap of `width` x 1 pixels, which have to fit into 2 bytes.
+fn bitmap16(width: u16, bits_pixel: u8) -> Vec<u8> {
     // Type, Width, Height, WidthBytes, Planes and BitsPixel, Bits
-    [0_u16, 2, 1, 2, 0x0201, 0].into_iter().flat_map(u16::to_le_bytes).collect()
+    [0, width, 1, 2, u16::from_le_bytes([1, bits_pixel]), 0]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect()
 }
 
-fn bit_blt_bitmap16() -> Vec<u8> {
+fn bit_blt_bitmap16(bitmap: &[u8]) -> Vec<u8> {
     let mut params =
         (TernaryRasterOperation::SRCCOPY as u32).to_le_bytes().to_vec();
     params.extend([0; 12]); // YSrc, XSrc, Height, Width, YDest, XDest
-    params.extend(bitmap16_with_2_bits());
+    params.extend(bitmap);
 
     record_from_bytes(RecordType::META_BITBLT as u16, &params)
 }
 
-/// Defines a pattern brush, draws two rectangles with it, and deletes it
-/// again.
-fn draw_with_bitmap16_brush() -> Vec<u8> {
-    let mut params = bitmap16_with_2_bits();
-    params.truncate(10);
+/// Defines a pattern brush, which gets the given slot of the object table,
+/// draws two rectangles with it, and deletes it again.
+fn draw_with_bitmap16_brush(slot: i16, bitmap: &[u8]) -> Vec<u8> {
+    let mut params = bitmap[..10].to_vec();
     params.extend([0; 4 + 18]); // Rest of the Bitmap16, Reserved
     params.extend([0; 2]); // Pattern
 
     [
         record_from_bytes(RecordType::META_CREATEPATTERNBRUSH as u16, &params),
-        super::select(0),
+        super::select(slot),
         super::draw(),
         super::draw(),
+        super::delete(slot),
+    ]
+    .concat()
+}
+
+/// Selects a new palette with `size` colors before `records`, and deletes it
+/// afterwards. It gets slot 0 of the object table.
+fn with_palette(size: usize, records: Vec<u8>) -> Vec<u8> {
+    [
+        super::create_palette(&vec![super::WHITE; size]),
+        super::select_palette(0),
+        records,
         super::delete(0),
     ]
     .concat()
@@ -88,7 +102,8 @@ fn set_dib_with_palette_indices() -> Vec<u8> {
     record_from_bytes(RecordType::META_SETDIBTODEV as u16, &params)
 }
 
-/// Like `draw_with_bitmap16_brush`, but with palette indexes.
+/// Like `draw_with_bitmap16_brush` with slot 0, but with a DIB that has palette
+/// indexes.
 fn draw_with_palette_brush() -> Vec<u8> {
     let mut params = vec![6, 0, 1, 0]; // BS_DIBPATTERNPT, DIB_PAL_COLORS
     params.extend(dib_with_palette_indices());
@@ -174,14 +189,47 @@ fn records_do_not_flood_the_log() {
         },
         TestCase {
             desc: "Bitmap of a depth that is not drawn",
-            records: bit_blt_bitmap16(),
+            records: bit_blt_bitmap16(&bitmap16(2, 2)),
             number_of_objects: 0,
             expected_events: 1,
         },
         TestCase {
             desc: "Pattern brush with a bitmap of a depth that is not drawn",
-            records: draw_with_bitmap16_brush(),
+            records: draw_with_bitmap16_brush(0, &bitmap16(2, 2)),
             number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap16 with palette indexes without a palette",
+            records: bit_blt_bitmap16(&bitmap16(2, 8)),
+            number_of_objects: 0,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap16 with palette indexes and a small palette",
+            records: with_palette(1, bit_blt_bitmap16(&bitmap16(2, 8))),
+            number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap16 with palette indexes and a full palette",
+            records: with_palette(256, bit_blt_bitmap16(&bitmap16(2, 8))),
+            number_of_objects: 1,
+            expected_events: 0,
+        },
+        TestCase {
+            desc: "Bitmap16 with palette indexes but without pixels",
+            records: with_palette(1, bit_blt_bitmap16(&bitmap16(0, 8))),
+            number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap16 brush with palette indexes and a small palette",
+            records: with_palette(
+                1,
+                draw_with_bitmap16_brush(1, &bitmap16(2, 8)),
+            ),
+            number_of_objects: 2,
             expected_events: 1,
         },
         TestCase {
@@ -192,13 +240,7 @@ fn records_do_not_flood_the_log() {
         },
         TestCase {
             desc: "Bitmap with palette indexes",
-            records: [
-                super::create_palette(&[super::WHITE]),
-                super::select_palette(0),
-                set_dib_with_palette_indices(),
-                super::delete(0),
-            ]
-            .concat(),
+            records: with_palette(1, set_dib_with_palette_indices()),
             number_of_objects: 1,
             expected_events: 0,
         },

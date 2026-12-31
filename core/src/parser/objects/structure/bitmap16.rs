@@ -1,4 +1,4 @@
-use crate::imports::*;
+use crate::{imports::*, parser::DeviceIndependentBitmap};
 
 /// The Bitmap16 Object specifies information about the dimensions and color
 /// format of a bitmap.
@@ -105,65 +105,200 @@ impl core::fmt::Debug for Bitmap16 {
 }
 
 impl Bitmap16 {
+    /// The standard VGA colors as red, green and blue, in the order in which
+    /// Windows numbers them for bitmaps with 4 bits per pixel.
+    const VGA_COLORS: [[u8; 3]; 16] = [
+        [0x00, 0x00, 0x00],
+        [0x80, 0x00, 0x00],
+        [0x00, 0x80, 0x00],
+        [0x80, 0x80, 0x00],
+        [0x00, 0x00, 0x80],
+        [0x80, 0x00, 0x80],
+        [0x00, 0x80, 0x80],
+        [0x80, 0x80, 0x80],
+        [0xC0, 0xC0, 0xC0],
+        [0xFF, 0x00, 0x00],
+        [0x00, 0xFF, 0x00],
+        [0xFF, 0xFF, 0x00],
+        [0x00, 0x00, 0xFF],
+        [0xFF, 0x00, 0xFF],
+        [0x00, 0xFF, 0xFF],
+        [0xFF, 0xFF, 0xFF],
+    ];
+
     pub fn calc_length(&self) -> usize {
-        // Widen to i32 to prevent overflow.
-        // Spec: (((Width * BitsPixel + 15) >> 4) << 1) * Height
-        let w = i32::from(self.width);
-        let bp = i32::from(self.bits_pixel);
-        let h = i32::from(self.height);
-
-        let row_words = (w.saturating_mul(bp).saturating_add(15)) >> 4;
-        let row_bytes = row_words << 1;
-
-        row_bytes.saturating_mul(h).unsigned_abs() as usize
+        self.row_size().saturating_mul(self.height.into()).unsigned_abs()
+            as usize
     }
 
-    /// Returns what a DIB with the same bits needs besides them. A Bitmap16
-    /// has no color table.
-    pub(crate) fn dib_header_and_colors(
+    /// Returns the color table of a DIB without the help of a device context.
+    ///
+    /// MS-WMF does not define the colors of a Bitmap16. For 1 bit per pixel,
+    /// Windows uses the text color and the background color, which are black
+    /// and white by default. 8 bits are taken as an index of the selected
+    /// palette. The colors of the default palette depend on the device, so this
+    /// fails for them.
+    fn default_colors(
+        bit_count: crate::parser::BitCount,
+    ) -> Result<crate::parser::Colors, crate::parser::ParseError> {
+        use crate::parser::BitCount;
+
+        let colors: &[[u8; 3]] = match bit_count {
+            BitCount::BI_BITCOUNT_1 => &Self::monochrome_colors(
+                &crate::parser::ColorRef::black(),
+                &crate::parser::ColorRef::white(),
+            ),
+            BitCount::BI_BITCOUNT_2 => &Self::VGA_COLORS,
+            BitCount::BI_BITCOUNT_3 => {
+                return Err(crate::parser::ParseError::NotSupported {
+                    cause: "bitmap with 8 bits per pixel without a palette"
+                        .into(),
+                });
+            }
+            _ => return Ok(crate::parser::Colors::Null),
+        };
+
+        Ok(crate::parser::Colors::RGBQuad(
+            colors
+                .iter()
+                .map(|&[red, green, blue]| crate::parser::RGBQuad {
+                    blue,
+                    green,
+                    red,
+                    reserved: 0,
+                })
+                .collect(),
+        ))
+    }
+
+    /// Returns the pixels in the order of a DIB. Only call this for a bitmap
+    /// that can be converted into a `BitmapInfoHeader`, because others can have
+    /// rows without a size, which cause a panic.
+    fn dib_pixels(&self) -> Result<Vec<u8>, crate::parser::ParseError> {
+        const ROW_ALIGNMENT: usize = 4;
+
+        let length = self.calc_length();
+        let bits = self.bits.get(..length).ok_or_else(|| {
+            crate::parser::ParseError::UnexpectedPattern {
+                cause: format!(
+                    "Bitmap16 with {} bytes of pixels instead of {length}",
+                    self.bits.len(),
+                )
+                .into(),
+            }
+        })?;
+
+        // A DIB begins with the bottom row, and its rows end at a multiple of
+        // 4 bytes. MS-WMF does not say that a Bitmap16 begins with the top row,
+        // but it is a device-dependent bitmap, which Windows stores like that.
+        let row_size = self.row_size() as usize;
+        let rows = bits.chunks_exact(row_size).rev();
+        let mut a_data = Vec::with_capacity(
+            rows.len() * row_size.next_multiple_of(ROW_ALIGNMENT),
+        );
+
+        for row in rows {
+            a_data.extend(row);
+            a_data.resize(a_data.len().next_multiple_of(ROW_ALIGNMENT), 0);
+        }
+
+        Ok(a_data)
+    }
+
+    /// Returns the colors of the pixels 0 and 1 of a bitmap with 1 bit per
+    /// pixel as red, green and blue.
+    pub(crate) fn monochrome_colors(
+        text: &crate::parser::ColorRef,
+        background: &crate::parser::ColorRef,
+    ) -> [[u8; 3]; 2] {
+        [text, background].map(|color| [color.red, color.green, color.blue])
+    }
+
+    /// Returns the size of a row in bytes. A row ends at a multiple of 2 bytes.
+    fn row_size(&self) -> i32 {
+        const BITS_PER_WORD: i32 = 16;
+        const BYTES_PER_WORD: i32 = 2;
+
+        // Widen to i32 to prevent overflow.
+        let w = i32::from(self.width);
+        let bp = i32::from(self.bits_pixel);
+
+        w.saturating_mul(bp)
+            .saturating_add(BITS_PER_WORD - 1)
+            .div_euclid(BITS_PER_WORD)
+            * BYTES_PER_WORD
+    }
+
+    /// Returns a DIB with the same pixels. `colors` is its color table, which
+    /// defaults to the colors that are known without a device context.
+    pub(crate) fn to_dib(
         &self,
-    ) -> Result<
-        (crate::parser::BitmapInfoHeader, crate::parser::Colors),
-        crate::parser::ParseError,
-    > {
-        Ok((self.try_into()?, crate::parser::Colors::Null))
+        colors: Option<crate::parser::Colors>,
+    ) -> Result<DeviceIndependentBitmap, crate::parser::ParseError> {
+        let dib_header_info = crate::parser::BitmapInfoHeader::try_from(self)?;
+        let colors = match colors {
+            Some(colors) => colors,
+            None => Self::default_colors(dib_header_info.bit_count())?,
+        };
+        let a_data = self.dib_pixels()?;
+
+        Ok(DeviceIndependentBitmap {
+            dib_header_info,
+            colors,
+            bitmap_buffer: crate::parser::BitmapBuffer { a_data },
+        })
     }
 }
 
-/// Fails if BitsPixel is not a value of the BitCount Enumeration, because a DIB
-/// cannot have another depth.
+/// Fails if Width or Height is not positive, or if a DIB with uncompressed
+/// pixels cannot have the depth.
 impl TryFrom<&Bitmap16> for crate::parser::BitmapInfoHeader {
     type Error = crate::parser::ParseError;
 
     fn try_from(v: &Bitmap16) -> Result<Self, Self::Error> {
-        let bit_count = crate::parser::BitCount::from_repr(v.bits_pixel.into())
+        use crate::parser::BitCount;
+
+        let bit_count = BitCount::from_repr(v.bits_pixel.into())
+            // 0 stands for a JPEG or PNG image.
+            .filter(|bit_count| *bit_count != BitCount::BI_BITCOUNT_0)
             .ok_or_else(|| crate::parser::ParseError::NotSupported {
                 cause: format!("DIB with {} bits per pixel", v.bits_pixel)
                     .into(),
             })?;
 
-        Ok(Self::Core(crate::parser::BitmapInfoHeaderCore {
-            header_size: crate::parser::BitmapInfoHeaderCore::HEADER_SIZE,
-            width: v.width as u16,
-            height: v.height as u16,
+        if v.width <= 0 || v.height <= 0 {
+            return Err(crate::parser::ParseError::NotSupported {
+                cause: format!("bitmap of {}x{} pixels", v.width, v.height)
+                    .into(),
+            });
+        }
+
+        // Windows does not allow 16 and 32 bits in a BitmapCoreHeader.
+        Ok(Self::Info(crate::parser::BitmapInfoHeaderInfo {
+            header_size: crate::parser::BitmapInfoHeaderInfo::HEADER_SIZE,
+            width: v.width.into(),
+            height: v.height.into(),
             planes: v.planes.into(),
             bit_count,
+            compression: crate::parser::Compression::BI_RGB,
+            image_size: 0,
+            x_pels_per_meter: 0,
+            y_pels_per_meter: 0,
+            color_used: 0,
+            color_important: 0,
         }))
     }
 }
 
-/// Fails for the same depths as the conversion into a `BitmapInfoHeader`.
-impl TryFrom<Bitmap16> for crate::parser::DeviceIndependentBitmap {
+/// Fails for the same bitmaps as the conversion into a `BitmapInfoHeader`, for
+/// those with 8 bits per pixel, because their palette is not known, and for
+/// those with too few bytes of pixels. With 1 bit per pixel, 0 becomes black
+/// and 1 becomes white.
+impl TryFrom<Bitmap16> for DeviceIndependentBitmap {
     type Error = crate::parser::ParseError;
 
     fn try_from(v: Bitmap16) -> Result<Self, Self::Error> {
-        let (dib_header_info, colors) = v.dib_header_and_colors()?;
-
-        Ok(Self {
-            dib_header_info,
-            colors,
-            bitmap_buffer: crate::parser::BitmapBuffer { a_data: v.bits },
-        })
+        v.to_dib(None)
     }
 }
 
@@ -181,6 +316,23 @@ mod tests {
         data.push(0x01); // planes (must be 0x01)
         data.push(bits_pixel);
         data
+    }
+
+    fn bitmap(
+        width: i16,
+        height: i16,
+        bits_pixel: u8,
+        bits: Vec<u8>,
+    ) -> Bitmap16 {
+        Bitmap16 {
+            typ: 0,
+            width,
+            height,
+            width_bytes: 0,
+            planes: 1,
+            bits_pixel,
+            bits,
+        }
     }
 
     #[test]
@@ -234,6 +386,31 @@ mod tests {
         assert_eq!(bm.calc_length(), 8);
     }
 
+    #[test]
+    fn calc_length_of_unusual_sizes() {
+        for (width, height, bits_pixel, expected) in [
+            (0, 1, 24, 0),
+            (2, 0, 24, 0),
+            // A negative Width is rounded to the next larger row.
+            (-2, 1, 1, 0),
+            (-16, 1, 1, 2),
+            (-2, 1, 24, 6),
+            (2, -1, 24, 6),
+            (-2, -1, 24, 6),
+            (i16::MIN, 1, 255, 1_044_480),
+            (i16::MAX, 1, 255, 1_044_450),
+            // More bytes than an i32 can count.
+            (i16::MAX, i16::MAX, 255, 0x7FFF_FFFF),
+            (i16::MAX, i16::MIN, 255, 0x8000_0000),
+        ] {
+            assert_eq!(
+                bitmap(width, height, bits_pixel, vec![]).calc_length(),
+                expected,
+                "{width}x{height}, {bits_pixel} bits",
+            );
+        }
+    }
+
     /// The size of the bits follows from the depth, whether a DIB can have
     /// that depth or not.
     #[test]
@@ -283,60 +460,125 @@ mod tests {
     }
 
     #[test]
-    fn dibs_need_a_depth_of_bit_count() {
-        use crate::parser::Colors;
+    fn dibs_need_pixels_of_a_usable_depth() {
+        use crate::parser::Compression;
 
-        for (bits_pixel, expected) in [
-            (0, Ok(crate::parser::BitCount::BI_BITCOUNT_0)),
-            (1, Ok(crate::parser::BitCount::BI_BITCOUNT_1)),
-            (2, Err("not supported: DIB with 2 bits per pixel")),
-            (4, Ok(crate::parser::BitCount::BI_BITCOUNT_2)),
-            (8, Ok(crate::parser::BitCount::BI_BITCOUNT_3)),
-            (15, Err("not supported: DIB with 15 bits per pixel")),
-            (16, Ok(crate::parser::BitCount::BI_BITCOUNT_4)),
-            (24, Ok(crate::parser::BitCount::BI_BITCOUNT_5)),
-            (32, Ok(crate::parser::BitCount::BI_BITCOUNT_6)),
-            (255, Err("not supported: DIB with 255 bits per pixel")),
+        for (width, height, bits_pixel, expected) in [
+            (3, 2, 0, Err("not supported: DIB with 0 bits per pixel")),
+            (3, 2, 1, Ok(crate::parser::BitCount::BI_BITCOUNT_1)),
+            (3, 2, 2, Err("not supported: DIB with 2 bits per pixel")),
+            (3, 2, 4, Ok(crate::parser::BitCount::BI_BITCOUNT_2)),
+            (3, 2, 8, Ok(crate::parser::BitCount::BI_BITCOUNT_3)),
+            (3, 2, 15, Err("not supported: DIB with 15 bits per pixel")),
+            (3, 2, 16, Ok(crate::parser::BitCount::BI_BITCOUNT_4)),
+            (3, 2, 24, Ok(crate::parser::BitCount::BI_BITCOUNT_5)),
+            (3, 2, 32, Ok(crate::parser::BitCount::BI_BITCOUNT_6)),
+            (3, 2, 255, Err("not supported: DIB with 255 bits per pixel")),
+            (1, 1, 1, Ok(crate::parser::BitCount::BI_BITCOUNT_1)),
+            (0, 2, 1, Err("not supported: bitmap of 0x2 pixels")),
+            (-1, 2, 1, Err("not supported: bitmap of -1x2 pixels")),
+            (3, 0, 1, Err("not supported: bitmap of 3x0 pixels")),
+            (3, -1, 1, Err("not supported: bitmap of 3x-1 pixels")),
         ] {
-            let bitmap = Bitmap16 {
-                typ: 0,
-                width: 3,
-                height: 2,
-                width_bytes: 4,
-                planes: 1,
-                bits_pixel,
-                bits: vec![1, 2, 3],
-            };
+            let desc = format!("{width}x{height}, {bits_pixel} bits");
             let bit_count = |header| {
-                let crate::parser::BitmapInfoHeader::Core(core) = header else {
-                    panic!("{bits_pixel}: {header:?}");
+                let crate::parser::BitmapInfoHeader::Info(info) = header else {
+                    panic!("{desc}: {header:?}");
                 };
 
                 assert_eq!(
-                    (core.header_size, core.width, core.height),
-                    (12, 3, 2),
+                    (info.header_size, info.width, info.height, info.planes),
+                    (40, width.into(), height.into(), 1),
+                    "{desc}",
                 );
-                assert_eq!(core.planes, 1);
-                core.bit_count
+                assert_eq!(info.compression, Compression::BI_RGB, "{desc}");
+                assert_eq!(
+                    (info.image_size, info.color_used, info.color_important),
+                    (0, 0, 0),
+                    "{desc}",
+                );
+                assert_eq!(
+                    (info.x_pels_per_meter, info.y_pels_per_meter),
+                    (0, 0),
+                    "{desc}",
+                );
+                info.bit_count
             };
-            let expected = expected.map_err(ToOwned::to_owned);
             let message = |err: crate::parser::ParseError| err.to_string();
+            let bitmap = bitmap(width, height, bits_pixel, vec![0; 32]);
+            let expected = expected.map_err(ToOwned::to_owned);
 
             assert_eq!(
                 crate::parser::BitmapInfoHeader::try_from(&bitmap)
                     .map(bit_count)
                     .map_err(message),
                 expected,
+                "{desc}",
             );
+            // The colors for 8 bits are not known.
             assert_eq!(
-                crate::parser::DeviceIndependentBitmap::try_from(bitmap)
-                    .map(|dib| {
-                        assert!(matches!(dib.colors, Colors::Null));
-                        assert_eq!(dib.bitmap_buffer.a_data, [1, 2, 3]);
-                        bit_count(dib.dib_header_info)
-                    })
+                DeviceIndependentBitmap::try_from(bitmap)
+                    .map(|dib| bit_count(dib.dib_header_info))
                     .map_err(message),
-                expected,
+                if bits_pixel == 8 {
+                    Err("not supported: bitmap with 8 bits per pixel without \
+                         a palette"
+                        .to_owned())
+                } else {
+                    expected
+                },
+                "{desc}",
+            );
+        }
+    }
+
+    #[test]
+    fn dibs_need_all_pixels() {
+        for (size, expected) in [
+            (0, Err("0 bytes of pixels instead of 6")),
+            (5, Err("5 bytes of pixels instead of 6")),
+            (6, Ok([5, 6, 0, 0, 3, 4, 0, 0, 1, 2, 0, 0])),
+            (8, Ok([5, 6, 0, 0, 3, 4, 0, 0, 1, 2, 0, 0])),
+        ] {
+            let bits = [1, 2, 3, 4, 5, 6, 7, 8][..size].to_vec();
+            let actual =
+                DeviceIndependentBitmap::try_from(bitmap(1, 3, 16, bits))
+                    .map(|dib| dib.bitmap_buffer.a_data)
+                    .map_err(|err| err.to_string());
+            let expected = expected.map(Vec::from).map_err(|cause| {
+                format!("unexpected bytes pattern: Bitmap16 with {cause}")
+            });
+
+            assert_eq!(actual, expected, "{size} bytes");
+        }
+    }
+
+    #[test]
+    fn dibs_report_the_first_of_several_problems() {
+        for (width, bits_pixel, expected) in [
+            (0, 2, "not supported: DIB with 2 bits per pixel"),
+            (0, 8, "not supported: bitmap of 0x2 pixels"),
+            (
+                3,
+                8,
+                "not supported: bitmap with 8 bits per pixel without a palette",
+            ),
+            (
+                3,
+                1,
+                "unexpected bytes pattern: Bitmap16 with 0 bytes of pixels \
+                 instead of 4",
+            ),
+        ] {
+            let without_bits = bitmap(width, 2, bits_pixel, vec![]);
+
+            assert_eq!(
+                DeviceIndependentBitmap::try_from(without_bits)
+                    .map_err(|err| err.to_string())
+                    .err()
+                    .as_deref(),
+                Some(expected),
+                "{width}x2, {bits_pixel} bits",
             );
         }
     }
