@@ -93,8 +93,6 @@ pub struct SelectedGraphicsObject {
 
 impl Default for SelectedGraphicsObject {
     fn default() -> Self {
-        const FACENAME: &str = "System";
-
         SelectedGraphicsObject {
             brush: Arc::new(crate::parser::Brush::Null),
             font: Arc::new(crate::parser::Font {
@@ -116,8 +114,8 @@ impl Default for SelectedGraphicsObject {
                     family: crate::parser::FamilyFont::FF_DONTCARE,
                     pitch: crate::parser::PitchFont::DEFAULT_PITCH,
                 },
-                facename: FACENAME.to_owned(),
-                fallback_facename: vec![FACENAME.to_owned()],
+                facename: "System".to_owned(),
+                fallback_facename: vec![],
             }),
             pen: crate::parser::Pen {
                 style: crate::parser::PenStyleSubsection {
@@ -151,6 +149,14 @@ impl SelectedGraphicsObject {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_font_has_a_single_name() {
+        let font = super::SelectedGraphicsObject::default().font;
+
+        assert_eq!(font.facename, "System");
+        assert!(font.fallback_facename.is_empty());
+    }
+
     /// Like a font from a file that has no flag set.
     #[test]
     fn default_font_has_the_default_clip_precision() {

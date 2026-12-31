@@ -53,10 +53,15 @@ impl crate::parser::Font {
     ) -> Node {
         // The orientation is left out. GDI plays metafiles in the compatible
         // graphics mode, where the escapement also turns the characters.
-        self.set_rotation(elem, point)
-            .set_string("font-family", self.svg_font_family())
+        let elem = self
+            .set_rotation(elem, point)
             .set("font-size", font_size)
-            .set_string("font-weight", Self::svg_font_weight(self.weight))
+            .set_string("font-weight", Self::svg_font_weight(self.weight));
+
+        match self.svg_font_family() {
+            Some(font_family) => elem.set_string("font-family", font_family),
+            None => elem,
+        }
     }
 
     /// Turns `elem` around `point` into the direction of the text.
@@ -104,23 +109,39 @@ impl crate::parser::Font {
         (cos, -sin)
     }
 
-    /// Returns the names of the font and its fallbacks as a CSS list.
-    fn svg_font_family(&self) -> String {
-        let mut font_family = String::new();
+    /// Returns the names of the font and its fallbacks as a CSS list, or
+    /// `None` if all of them are empty. The viewer chooses a font then.
+    fn svg_font_family(&self) -> Option<String> {
+        const ESCAPE: char = '\\';
+        const QUOTE: char = '\'';
 
-        for name in
-            core::iter::once(&self.facename).chain(&self.fallback_facename)
-        {
+        let mut font_family = String::new();
+        // `Node` leaves out most control characters, which could make a name
+        // empty, and a line break would end the CSS string.
+        let names = core::iter::once(&self.facename)
+            .chain(&self.fallback_facename)
+            .map(|name| name.replace(|c: char| c.is_ascii_control(), ""))
+            .filter(|name| !name.is_empty());
+
+        for name in names {
             if !font_family.is_empty() {
                 font_family.push(',');
             }
 
-            font_family.push('\'');
-            font_family.push_str(name);
-            font_family.push('\'');
+            font_family.push(QUOTE);
+
+            for c in name.chars() {
+                if matches!(c, ESCAPE | QUOTE) {
+                    font_family.push(ESCAPE);
+                }
+
+                font_family.push(c);
+            }
+
+            font_family.push(QUOTE);
         }
 
-        font_family
+        (!font_family.is_empty()).then_some(font_family)
     }
 
     /// Convert a WMF `Font.weight` (0..=1000, where 0 is FW_DONTCARE) into a
@@ -295,6 +316,41 @@ mod tests {
                 "{markup}",
             );
             assert_eq!(font.styles(), styles);
+        }
+    }
+
+    #[test]
+    fn font_names_are_css_strings() {
+        let font = crate::converter::SelectedGraphicsObject::default().font;
+
+        for (facename, fallback, family) in [
+            ("Arial", "", Some("'Arial'")),
+            ("", "Arial", Some("'Arial'")),
+            ("", "", None),
+            ("Dave's", "", Some(r"'Dave\'s'")),
+            (r"C:\Fonts\", "Arial", Some(r"'C:\\Fonts\\','Arial'")),
+            (r"\'", "", Some(r"'\\\''")),
+            ("a\"b,c", "", Some("'a\"b,c'")),
+            ("a\r\nb\u{1}", "Symbol", Some("'ab','Symbol'")),
+            ("\u{1}", "Arial", Some("'Arial'")),
+            ("\u{1F}", "\n", None),
+        ] {
+            let font = crate::parser::Font {
+                facename: facename.to_owned(),
+                fallback_facename: vec![fallback.to_owned()],
+                ..(*font).clone()
+            };
+            let actual =
+                font.set_props(Node::new("text"), &PointS { x: 0, y: 0 }, 1.0);
+            let expected = Node::new("text")
+                .set("font-size", 1)
+                .set_string("font-weight", "normal");
+            let expected = match family {
+                Some(family) => expected.set_string("font-family", family),
+                None => expected,
+            };
+
+            assert_eq!(actual.to_string(), expected.to_string());
         }
     }
 
