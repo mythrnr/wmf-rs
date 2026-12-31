@@ -23,10 +23,12 @@ fn bit_blt(operation: TernaryRasterOperation) -> Vec<u8> {
     record_from_bytes(RecordType::META_DIBBITBLT as u16, &params)
 }
 
-/// Defines a font with an undefined pitch, and deletes it again.
-fn create_and_delete_font_with_undefined_pitch() -> Vec<u8> {
-    let mut params = vec![0; 17];
-    params.push(0x03); // PitchAndFamily
+/// Defines a font, and deletes it again.
+fn create_and_delete_font(clip_precision: u8, pitch_and_family: u8) -> Vec<u8> {
+    let mut params = vec![0; 15];
+    params.push(clip_precision);
+    params.push(0); // Quality
+    params.push(pitch_and_family);
     params.extend(b"Arial\0");
 
     let mut records =
@@ -132,8 +134,14 @@ fn records_do_not_flood_the_log() {
             expected_events: 0,
         },
         TestCase {
+            desc: "Undefined clipping precision of a font",
+            records: create_and_delete_font(0x0C, 0),
+            number_of_objects: 1,
+            expected_events: 0,
+        },
+        TestCase {
             desc: "Undefined pitch of a font",
-            records: create_and_delete_font_with_undefined_pitch(),
+            records: create_and_delete_font(0, 0x03),
             number_of_objects: 1,
             expected_events: 0,
         },

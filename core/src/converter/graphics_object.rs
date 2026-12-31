@@ -1,4 +1,4 @@
-use crate::{imports::*, parser::ClipPrecision};
+use crate::imports::*;
 
 /// Brushes and regions can hold megabytes of data, and fonts own strings, so
 /// they are shared by everything that uses them.
@@ -108,7 +108,9 @@ impl Default for SelectedGraphicsObject {
                 strike_out: false,
                 charset: crate::parser::CharacterSet::ANSI_CHARSET,
                 out_precision: crate::parser::OutPrecision::OUT_DEFAULT_PRECIS,
-                clip_precision: ClipPrecision::CLIP_DEFAULT_PRECIS,
+                clip_precision: BTreeSet::from([
+                    crate::parser::ClipPrecision::CLIP_DEFAULT_PRECIS,
+                ]),
                 quality: crate::parser::FontQuality::DEFAULT_QUALITY,
                 pitch_and_family: crate::parser::PitchAndFamily {
                     family: crate::parser::FamilyFont::FF_DONTCARE,
@@ -144,5 +146,21 @@ impl SelectedGraphicsObject {
 
     pub fn set_pen(&mut self, pen: crate::parser::Pen) {
         self.pen = pen;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Like a font from a file that has no flag set.
+    #[test]
+    fn default_font_has_the_default_clip_precision() {
+        let font = super::SelectedGraphicsObject::default().font;
+
+        assert_eq!(
+            font.clip_precision,
+            crate::imports::BTreeSet::from([
+                crate::parser::ClipPrecision::CLIP_DEFAULT_PRECIS,
+            ]),
+        );
     }
 }

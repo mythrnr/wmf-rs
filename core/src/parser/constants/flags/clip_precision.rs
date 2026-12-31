@@ -49,4 +49,3 @@ pub enum ClipPrecision {
 }
 
 crate::parser::constants::impl_parser!(ClipPrecision, u8);
-crate::parser::constants::impl_parser_with_default!(ClipPrecision, u8);
