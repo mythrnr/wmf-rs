@@ -300,9 +300,11 @@ pub enum META_ESCAPE {
     },
     /// The META_ESCAPE Record in the generic format of all escape records.
     ///
-    /// It holds the functions without an Escape Record Type of their own, and
-    /// the comments of META_ESCAPE_ENHANCED_METAFILE that do not begin with
-    /// the CommentIdentifier of an embedded EMF.
+    /// It holds the records of the escape functions that have no Escape Record
+    /// Type of their own. It also holds the records of
+    /// META_ESCAPE_ENHANCED_METAFILE whose data does not begin with the
+    /// CommentIdentifier of an embedded EMF, because applications store
+    /// comments of their own with this function too.
     GENERIC {
         /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
         /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
