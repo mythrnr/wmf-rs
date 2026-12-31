@@ -203,9 +203,19 @@ fn payload_variants_parse() {
         (MetafileEscapes::CLIP_TO_PATH, &[0, 0, 1, 2], |v| {
             matches!(v, META_ESCAPE::CLIP_TO_PATH { reserved1: 0x0201, .. })
         }),
-        (MetafileEscapes::DRAWPATTERNRECT, &[0; 20], |v| {
-            matches!(v, META_ESCAPE::DRAWPATTERNRECT { .. })
-        }),
+        (
+            MetafileEscapes::DRAWPATTERNRECT,
+            &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 6, 0],
+            |v| {
+                matches!(v, META_ESCAPE::DRAWPATTERNRECT {
+                    position: crate::parser::PointL { x: 1, y: 2 },
+                    size: crate::parser::PointL { x: 3, y: 4 },
+                    style: 5,
+                    pattern: 6,
+                    ..
+                })
+            },
+        ),
         (MetafileEscapes::SETLINECAP, &[0; 4], |v| {
             matches!(v, META_ESCAPE::SETLINECAP { .. })
         }),
@@ -386,16 +396,18 @@ fn truncated_payloads_are_rejected() {
         ]),
         (MetafileEscapes::GETCOLORTABLE, vec![0; 2], &[0, 1]),
         (MetafileEscapes::GET_PS_FEATURESETTING, vec![0; 4], &[0, 3]),
-        // CommentIdentifier and the fields behind it
+        // CommentIdentifier, the other fixed fields, and the bytes behind them
         (
             MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
             enhanced_metafile_fixed_fields(0, 0, 0),
-            &[0, 3, 4, 33],
+            &[0, 3, 4, 33, 34],
         ),
         // The data of a comment without an EMF, and the bytes behind it
         (MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE, vec![0; 34], &[
             33, 34,
         ]),
+        // The data, and the bytes behind it
+        (MetafileEscapes::PASSTHROUGH, vec![0; 34], &[33, 34]),
     ] {
         let mut header = (escape_id as u16).to_le_bytes().to_vec();
         header.extend_from_slice(&34_u16.to_le_bytes()); // ByteCount
@@ -929,9 +941,24 @@ fn enhanced_metafile_reads_its_part() {
         );
         let actual = match parse_escape_record(&record) {
             Ok(META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE {
+                current_record_size,
+                remaining_bytes,
+                enhanced_metafile_data_size,
                 enhanced_metafile_data,
                 ..
-            }) => Ok(enhanced_metafile_data),
+            }) => {
+                assert_eq!(
+                    [
+                        current_record_size,
+                        remaining_bytes,
+                        enhanced_metafile_data_size,
+                    ],
+                    case.sizes,
+                    "{}",
+                    case.desc,
+                );
+                Ok(enhanced_metafile_data)
+            }
             Err(ParseError::FailedReadBuffer { .. }) => {
                 Err("end of the record")
             }
