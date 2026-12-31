@@ -65,6 +65,11 @@ impl TernaryRasterOperator {
 }
 
 impl TernaryRasterOperator {
+    /// The blend modes that come closest to the bitwise operations
+    const BLEND_AND: &str = "multiply";
+    const BLEND_OR: &str = "screen";
+    const BLEND_XOR: &str = "difference";
+
     /// Generate a black-filled rectangle
     fn black_rect(&self) -> Node {
         self.rect("black").set_string("stroke", "none")
@@ -150,13 +155,13 @@ impl TernaryRasterOperator {
                 self.source_image_inverted(document)
             }
             TernaryRasterOperation::SRCPAINT => {
-                self.source_image_blended("screen")
+                self.source_image_blended(Self::BLEND_OR)
             }
             TernaryRasterOperation::SRCAND => {
-                self.source_image_blended("multiply")
+                self.source_image_blended(Self::BLEND_AND)
             }
             TernaryRasterOperation::SRCINVERT => {
-                self.source_image_blended("difference")
+                self.source_image_blended(Self::BLEND_XOR)
             }
             TernaryRasterOperation::SRCERASE => {
                 // S & ~D: no exact SVG equivalent; render
@@ -185,25 +190,28 @@ impl TernaryRasterOperator {
             TernaryRasterOperation::DSTINVERT => {
                 // ~D: white rect + difference blend to
                 // invert the background
-                Self::blended(self.white_rect(), "difference")
+                Self::blended(self.white_rect(), Self::BLEND_XOR)
             }
             TernaryRasterOperation::PATINVERT => {
                 // P ^ D: pattern + difference blend
-                Self::blended(self.pattern_rect(document), "difference")
+                Self::blended(self.pattern_rect(document), Self::BLEND_XOR)
             }
             TernaryRasterOperation::MERGECOPY => {
                 // P & S: overlay pattern on source with
                 // multiply blend (P * S approximates P & S)
-                self.source_with_pattern(document, "multiply")
+                self.source_with_pattern(document, Self::BLEND_AND)
             }
             TernaryRasterOperation::MERGEPAINT => {
                 // ~S | D: inverted source + screen blend
-                Self::blended(self.source_image_inverted(document), "screen")
+                Self::blended(
+                    self.source_image_inverted(document),
+                    Self::BLEND_OR,
+                )
             }
             TernaryRasterOperation::PATPAINT => {
                 // P | ~S | D: combine inverted source and
                 // pattern, both screened onto destination
-                self.inverted_source_with_pattern(document, "screen")
+                self.inverted_source_with_pattern(document, Self::BLEND_OR)
             }
             TernaryRasterOperation::PN => {
                 // ~P: inverted pattern
