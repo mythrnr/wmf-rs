@@ -60,6 +60,11 @@ pub struct Font {
     ///
     /// If a typeface name in the FaceName field is specified, the CharSet
     /// value MUST match the character set of that typeface.
+    ///
+    /// For the facename "Symbol", this is SYMBOL_CHARSET whatever the file
+    /// says. For any other that contains "symbol", apart from "Segoe UI
+    /// Symbol", it is SYMBOL_CHARSET if the file says DEFAULT_CHARSET. The
+    /// case of the names does not matter.
     pub charset: crate::parser::CharacterSet,
     /// OutPrecision (1 byte): An 8-bit unsigned integer that defines the
     /// output precision. The output precision defines how closely the output
@@ -100,7 +105,10 @@ pub struct Font {
     /// the font. Any characters following the terminating null are ignored.
     pub facename: String,
     /// Fallback facename: The facename interpreted according to the
-    /// specified charset. This is extra field to help with font matching.
+    /// specified charset, if the result is another name without replaced
+    /// characters. SYMBOL_CHARSET is not applied to names. With that charset,
+    /// this is "Symbol" for any other facename that contains "symbol", and
+    /// empty for the rest. This is an extra field to help with font matching.
     pub fallback_facename: Vec<String>,
 }
 
@@ -153,64 +161,13 @@ impl Font {
             crate::parser::PitchAndFamily::parse,
         )?;
 
-        let (facename, mut fallback_facename) = {
-            // The spec defines facename as a 32-byte field, but
-            // real-world records may have fewer remaining bytes.
-            // Read up to 32 bytes from the buffer. The fixed size
-            // lets us keep this scratch on the stack.
-            let mut bytes = [0u8; Self::FACENAME_SIZE];
-            let c = buf.read(&mut bytes).map_err(|err| {
-                crate::parser::ParseError::UnexpectedPattern {
-                    cause: format!("{err:?}").into(),
-                }
-            })?;
-            consumed_bytes += c;
-
-            let len = bytes[..c].iter().position(|&b| b == 0).unwrap_or(c);
-
-            let ansi_charset = crate::parser::CharacterSet::ANSI_CHARSET;
-            let facename =
-                crate::parser::bytes_into_utf8(&bytes[..len], ansi_charset);
-
-            let mut fallback_facename = Vec::new();
-
-            // Some other character sets are decoded like ANSI_CHARSET.
-            if <&encoding_rs::Encoding>::from(charset)
-                != <&encoding_rs::Encoding>::from(ansi_charset)
-            {
-                let facename_as_charset =
-                    crate::parser::bytes_into_utf8(&bytes[..len], charset);
-
-                // No font has a name with replaced characters.
-                if facename != facename_as_charset
-                    && !facename_as_charset
-                        .contains(char::REPLACEMENT_CHARACTER)
-                {
-                    fallback_facename.push(facename_as_charset);
-                }
-            }
-
-            (facename, fallback_facename)
-        };
-
-        // If the facename refers to "Symbol" (case-insensitive),
-        // promote the charset to SYMBOL_CHARSET. `contains_symbol`
-        // walks the string once with ASCII case folding so we avoid
-        // the per-call `to_ascii_lowercase` allocation that would
-        // otherwise trigger for every CREATEFONTINDIRECT record.
-        let charset = if Self::contains_symbol(&facename)
-            || fallback_facename.iter().any(|f| Self::contains_symbol(f))
-        {
-            if facename != Self::SYMBOL
-                && !fallback_facename.iter().any(|f| f == Self::SYMBOL)
-            {
-                fallback_facename.push(Self::SYMBOL.into());
-            }
-
-            crate::parser::CharacterSet::SYMBOL_CHARSET
-        } else {
-            charset
-        };
+        let mut field = [0; Self::FACENAME_SIZE];
+        let bytes = Self::read_facename(buf, &mut consumed_bytes, &mut field)?;
+        let facename =
+            crate::parser::bytes_into_utf8(bytes, Self::FACENAME_CHARSET);
+        let charset = Self::text_charset(&facename, charset);
+        let fallback_facename =
+            Self::fallback_facename(bytes, &facename, charset);
 
         Ok((
             Self {
@@ -236,6 +193,9 @@ impl Font {
 }
 
 impl Font {
+    /// The facename is Latin-1, whatever the character set of the font.
+    const FACENAME_CHARSET: crate::parser::CharacterSet =
+        crate::parser::CharacterSet::ANSI_CHARSET;
     const SYMBOL: &str = "Symbol";
 
     /// Returns true when `s` contains the substring "symbol" under
@@ -248,6 +208,43 @@ impl Font {
             return false;
         }
         bytes.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+    }
+
+    /// Returns the names to look for if there is no font named `facename`.
+    /// `bytes` is the facename as it is in the file.
+    fn fallback_facename(
+        bytes: &[u8],
+        facename: &str,
+        charset: crate::parser::CharacterSet,
+    ) -> Vec<String> {
+        // SYMBOL_CHARSET is only meant for the texts in the font. Its name
+        // consists of Latin letters.
+        if charset == crate::parser::CharacterSet::SYMBOL_CHARSET {
+            return if Self::contains_symbol(facename)
+                && !facename.eq_ignore_ascii_case(Self::SYMBOL)
+            {
+                vec![Self::SYMBOL.to_owned()]
+            } else {
+                vec![]
+            };
+        }
+
+        // Some other character sets are decoded like FACENAME_CHARSET.
+        if <&encoding_rs::Encoding>::from(charset)
+            == <&encoding_rs::Encoding>::from(Self::FACENAME_CHARSET)
+        {
+            return vec![];
+        }
+
+        let decoded = crate::parser::bytes_into_utf8(bytes, charset);
+
+        // No font has a name with replaced characters.
+        if decoded == facename || decoded.contains(char::REPLACEMENT_CHARACTER)
+        {
+            vec![]
+        } else {
+            vec![decoded]
+        }
     }
 
     /// Reads an 8-bit Boolean value, which only 0x01 sets.
@@ -290,6 +287,60 @@ impl Font {
 
         Ok(flags)
     }
+
+    /// Reads the Facename field into `field` and returns the bytes before its
+    /// terminating null, or all of them if there is none.
+    ///
+    /// The specification defines a field of 32 bytes, but the records of real
+    /// files can end earlier.
+    fn read_facename<'a, R: crate::Read>(
+        buf: &mut R,
+        consumed_bytes: &mut usize,
+        field: &'a mut [u8; Self::FACENAME_SIZE],
+    ) -> Result<&'a [u8], crate::parser::ParseError> {
+        let mut len = 0;
+
+        while len < field.len() {
+            let c = buf.read(&mut field[len..]).map_err(|err| {
+                crate::parser::ReadError::new(format_args!("{err:?}"))
+            })?;
+
+            if c == 0 {
+                break;
+            }
+
+            len += c;
+        }
+
+        *consumed_bytes += len;
+
+        let end = field[..len].iter().position(|&b| b == 0).unwrap_or(len);
+
+        Ok(&field[..end])
+    }
+
+    /// Returns the character set of the texts in the font `facename`.
+    fn text_charset(
+        facename: &str,
+        charset: crate::parser::CharacterSet,
+    ) -> crate::parser::CharacterSet {
+        /// A Unicode font, which has Latin letters as well
+        const SEGOE_UI_SYMBOL: &str = "Segoe UI Symbol";
+
+        // "Symbol" has no Latin letters, so any other character set is wrong.
+        // DEFAULT_CHARSET leaves the choice to the font, of which only the
+        // name is known.
+        let is_overridden = facename.eq_ignore_ascii_case(Self::SYMBOL)
+            || (charset == crate::parser::CharacterSet::DEFAULT_CHARSET
+                && Self::contains_symbol(facename)
+                && !facename.eq_ignore_ascii_case(SEGOE_UI_SYMBOL));
+
+        if is_overridden {
+            crate::parser::CharacterSet::SYMBOL_CHARSET
+        } else {
+            charset
+        }
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +370,28 @@ mod tests {
         name[..len].copy_from_slice(&facename[..len]);
         data.extend_from_slice(&name);
         data
+    }
+
+    /// Returns a single byte at a time, and then `end`.
+    struct SlowReader<'a> {
+        data: &'a [u8],
+        end: Result<usize, embedded_io::ErrorKind>,
+    }
+
+    impl embedded_io::ErrorType for SlowReader<'_> {
+        type Error = embedded_io::ErrorKind;
+    }
+
+    impl crate::Read for SlowReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+            let Some((&first, rest)) = self.data.split_first() else {
+                return self.end;
+            };
+
+            buf[0] = first;
+            self.data = rest;
+            Ok(1)
+        }
     }
 
     /// Nothing is drawn with most of these values, and an unknown one must not
@@ -438,17 +511,117 @@ mod tests {
         assert_eq!(consumed, 50);
     }
 
-    /// When the facename starts with "Symbol", the charset is forced to
-    /// SYMBOL_CHARSET regardless of what the header byte said.
     #[test]
-    fn parse_symbol_facename_forces_symbol_charset() {
-        let data = build_font(b"Symbol");
-        let mut reader = &data[..];
-        let (font, _) = Font::parse(&mut reader).unwrap();
-        assert!(matches!(
-            font.charset,
-            crate::parser::CharacterSet::SYMBOL_CHARSET,
-        ));
+    fn parse_reads_every_field_before_the_enumerations() {
+        let mut data = build_font(b"Arial");
+        for (field, value) in
+            data.chunks_exact_mut(2).zip([-12_i16, 34, -56, 78, 900])
+        {
+            field.copy_from_slice(&value.to_le_bytes());
+        }
+
+        for (flags, expected) in [
+            ([1, 0, 0], [true, false, false]),
+            ([0, 1, 0], [false, true, false]),
+            ([0, 0, 1], [false, false, true]),
+            ([2, 0xFF, 0], [false; 3]),
+        ] {
+            data[10..13].copy_from_slice(&flags);
+            let (font, _) = Font::parse(&mut &data[..]).unwrap();
+
+            assert_eq!(font.height, -12);
+            assert_eq!(font.width, 34);
+            assert_eq!(font.escapement, -56);
+            assert_eq!(font.orientation, 78);
+            assert_eq!(font.weight, 900);
+            assert_eq!(
+                [font.italic, font.underline, font.strike_out],
+                expected,
+                "{flags:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn symbol_fonts_are_known_by_name_and_charset() {
+        use crate::parser::CharacterSet::{
+            ANSI_CHARSET, DEFAULT_CHARSET, SYMBOL_CHARSET,
+        };
+
+        for (facename, charset, expected, fallback) in [
+            ("Symbol", ANSI_CHARSET, SYMBOL_CHARSET, &[][..]),
+            ("Symbol", DEFAULT_CHARSET, SYMBOL_CHARSET, &[]),
+            ("Symbol", SYMBOL_CHARSET, SYMBOL_CHARSET, &[]),
+            ("SYMBOL", ANSI_CHARSET, SYMBOL_CHARSET, &[]),
+            ("Euclid Symbol", ANSI_CHARSET, ANSI_CHARSET, &[]),
+            ("Euclid Symbol", DEFAULT_CHARSET, SYMBOL_CHARSET, &["Symbol"]),
+            ("Euclid Symbol", SYMBOL_CHARSET, SYMBOL_CHARSET, &["Symbol"]),
+            ("my symbols", DEFAULT_CHARSET, SYMBOL_CHARSET, &["Symbol"]),
+            ("Segoe UI Symbol", ANSI_CHARSET, ANSI_CHARSET, &[]),
+            ("Segoe UI Symbol", DEFAULT_CHARSET, DEFAULT_CHARSET, &[]),
+            ("segoe ui symbol", DEFAULT_CHARSET, DEFAULT_CHARSET, &[]),
+            ("Segoe UI Symbol", SYMBOL_CHARSET, SYMBOL_CHARSET, &["Symbol"]),
+            ("Wingdings", DEFAULT_CHARSET, DEFAULT_CHARSET, &[]),
+            ("Wingdings", SYMBOL_CHARSET, SYMBOL_CHARSET, &[]),
+            ("", SYMBOL_CHARSET, SYMBOL_CHARSET, &[]),
+        ] {
+            let mut data = build_font(facename.as_bytes());
+            data[13] = charset as u8;
+            let (font, _) = Font::parse(&mut &data[..]).unwrap();
+
+            assert_eq!(font.facename, facename, "{charset:?}");
+            assert_eq!(font.charset, expected, "{facename:?} {charset:?}");
+            assert_eq!(
+                font.fallback_facename, fallback,
+                "{facename:?} {charset:?}",
+            );
+        }
+    }
+
+    /// A reader can return fewer bytes than there are left.
+    #[test]
+    fn parse_reads_the_facename_in_parts() {
+        let long = [b'A'; 40];
+        let mut data = build_font(b"");
+
+        for (name, len, expected) in [
+            (&b"Arial"[..], 50, "Arial"),
+            (b"Arial", 22, "Aria"),
+            (b"Arial", 18, ""),
+            (b"Arial\0Mono", 50, "Arial"),
+            (&long, 58, "A".repeat(32).as_str()),
+        ] {
+            data.truncate(18);
+            data.extend_from_slice(name);
+            data.resize(len, 0);
+            let mut reader = SlowReader { data: &data, end: Ok(0) };
+            let (font, consumed) = Font::parse(&mut reader).unwrap();
+
+            assert_eq!(font.facename, expected, "{len} bytes");
+            assert_eq!(consumed, len.min(50), "{expected:?}");
+        }
+    }
+
+    #[test]
+    fn parse_reports_a_failed_read_of_the_facename() {
+        let data = build_font(b"Arial");
+
+        for len in [18, 20, 49] {
+            let mut reader = SlowReader {
+                data: &data[..len],
+                end: Err(embedded_io::ErrorKind::TimedOut),
+            };
+            let err = Font::parse(&mut reader).unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{len} bytes: {err:?}",
+            );
+            assert!(err.to_string().ends_with("TimedOut"), "{err}");
+        }
     }
 
     /// The facename is read as ANSI_CHARSET, and what the charset of the font
@@ -463,7 +636,8 @@ mod tests {
             (CharacterSet::MAC_CHARSET, b"\xE1", Some(("á", &[]))),
             (CharacterSet::GREEK_CHARSET, b"\xE1", Some(("á", &["α"]))),
             (CharacterSet::GREEK_CHARSET, b"Arial", Some(("Arial", &[]))),
-            (CharacterSet::SYMBOL_CHARSET, b"a", Some(("a", &["α"]))),
+            // Names are never decoded as symbols.
+            (CharacterSet::SYMBOL_CHARSET, b"a", Some(("a", &[]))),
             (
                 CharacterSet::SHIFTJIS_CHARSET,
                 b"\x82\xA0",

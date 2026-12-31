@@ -1,7 +1,7 @@
 //! Fixes the SVG output of every record that draws, so that a change to how
 //! the output is built cannot alter it unnoticed.
 
-// cspell:ignore DPSOON Αριαλ
+// cspell:ignore DPSOON
 
 use wmf_core::parser::{RecordType, TernaryRasterOperation};
 
@@ -1375,7 +1375,34 @@ fn texts() {
             &[],
             ext_text_out(b"abc", 0, &[5, 6, 7]),
             Ok(
-                r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;,&apos;Αριαλ&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
+                r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Font named Symbol without the charset of symbols",
+            &FontParams { facename: b"Symbol\0", ..FONT },
+            &[],
+            ext_text_out(b"abc", 0, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Symbol&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">αβχ</text></svg>"##,
+            ),
+        ),
+        case(
+            "Latin text in a font whose name contains Symbol",
+            &FontParams { facename: b"Segoe UI Symbol\0", ..FONT },
+            &[],
+            ext_text_out(b"abc", 0, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Segoe UI Symbol&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">abc</text></svg>"##,
+            ),
+        ),
+        case(
+            "Special characters in the facename",
+            &FontParams { facename: b"'\\\0", ..FONT },
+            &[],
+            ext_text_out(b"abc", 0, &[]),
+            Ok(
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;\&apos;\\&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">abc</text></svg>"##,
             ),
         ),
         case(
