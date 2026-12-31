@@ -1704,8 +1704,6 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_POLYPOLYGON,
     ) -> Result<Self, PlayError> {
-        let path = self.filled_shape("path");
-
         let mut points_read = 0;
 
         // Emit all sub-polygons as a single path with multiple subpaths so
@@ -1747,7 +1745,8 @@ impl crate::converter::Player for SVGPlayer {
             return Ok(self);
         }
 
-        let path = path.set_string("d", String::from(data));
+        let path =
+            self.filled_shape("path").set_string("d", String::from(data));
 
         self.push_element(record_number, path)?;
 
@@ -1956,7 +1955,6 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_ROUNDRECT,
     ) -> Result<Self, PlayError> {
-        let rect = self.filled_shape("rect");
         let (x, y, width, height) = self.convert_rect(&Rect {
             left: record.left_rect,
             top: record.top_rect,
@@ -1978,7 +1976,8 @@ impl crate::converter::Player for SVGPlayer {
 
         // The record holds the size of the ellipse, not its radii.
         let (scale_x, scale_y) = self.context_current.scale();
-        let rect = rect
+        let rect = self
+            .filled_shape("rect")
             .set("x", x)
             .set("y", y)
             .set("height", height)
