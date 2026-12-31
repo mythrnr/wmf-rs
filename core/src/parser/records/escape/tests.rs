@@ -11,6 +11,7 @@ use crate::{
         META_ESCAPE, MetafileEscapes, ParseError,
         records::test_helpers::{
             build_escape_record, build_record, parse_escape_record,
+            parse_record_header,
         },
     },
 };
@@ -40,6 +41,28 @@ fn assert_variant<F>(
 /// Hoisted to a `type` alias so clippy's `type_complexity` lint is
 /// happy without an `allow` attribute.
 type Check = fn(&META_ESCAPE) -> bool;
+
+/// The escape functions that can result in `META_ESCAPE::GENERIC`.
+const GENERIC_FUNCTIONS: [MetafileEscapes; 18] = [
+    MetafileEscapes::FLUSHOUT,
+    MetafileEscapes::DRAFTMODE,
+    MetafileEscapes::SETABORTPROC,
+    MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+    MetafileEscapes::SETPENWIDTH,
+    MetafileEscapes::SETPAPERSOURCE,
+    MetafileEscapes::GETTECHNOLOGY,
+    MetafileEscapes::BANDINFO,
+    MetafileEscapes::GETVECTORPENSIZE,
+    MetafileEscapes::GETVECTORBRUSHSIZE,
+    MetafileEscapes::ENABLEDUPLEX,
+    MetafileEscapes::GETSETPAPERBINS,
+    MetafileEscapes::GETSETPRINTORIENT,
+    MetafileEscapes::ENUMPAPERBINS,
+    MetafileEscapes::SETDIBSCALING,
+    MetafileEscapes::ENUMPAPERMETRICS,
+    MetafileEscapes::GETSETPAPERMETRICS,
+    MetafileEscapes::MXDC_ESCAPE,
+];
 
 /// Builds the 34 bytes of the fixed fields of `META_ESCAPE_ENHANCED_METAFILE`
 /// without any EMF data behind them.
@@ -180,6 +203,9 @@ fn payload_variants_parse() {
         (MetafileEscapes::CLIP_TO_PATH, &[0, 0, 1, 2], |v| {
             matches!(v, META_ESCAPE::CLIP_TO_PATH { reserved1: 0x0201, .. })
         }),
+        (MetafileEscapes::DRAWPATTERNRECT, &[0; 20], |v| {
+            matches!(v, META_ESCAPE::DRAWPATTERNRECT { .. })
+        }),
         (MetafileEscapes::SETLINECAP, &[0; 4], |v| {
             matches!(v, META_ESCAPE::SETLINECAP { .. })
         }),
@@ -199,7 +225,12 @@ fn payload_variants_parse() {
         (
             MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
             &enhanced_metafile,
-            |v| matches!(v, META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE { .. }),
+            |v| {
+                matches!(v, META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE {
+                    comment_identifier: 0x4346_4D57,
+                    ..
+                })
+            },
         ),
         (MetafileEscapes::PASSTHROUGH, b"raw data", |v| {
             matches!(
@@ -257,18 +288,6 @@ fn invalid_payloads_are_rejected() {
         (MetafileEscapes::GET_PS_FEATURESETTING, 6, vec![0; 6], "byte_count"),
         // ByteCount must be below 260.
         (MetafileEscapes::STARTDOC, 300, vec![0x41; 300], "byte_count"),
-        (
-            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
-            34,
-            enhanced_metafile(0, 0x4346_4D56),
-            "comment_identifier",
-        ),
-        (
-            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
-            34,
-            enhanced_metafile(0, 0xDEAD_BEEF),
-            "comment_identifier",
-        ),
         (
             MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
             34,
@@ -359,22 +378,30 @@ fn values_below_their_minimum_are_rejected() {
 /// The records claim to be longer than they are.
 #[test]
 fn truncated_payloads_are_rejected() {
-    for (escape_id, lengths) in [
-        (MetafileEscapes::CLIP_TO_PATH, &[0, 1, 2, 3][..]),
+    for (escape_id, data, lengths) in [
+        (MetafileEscapes::CLIP_TO_PATH, vec![0; 4], &[0, 1, 2, 3][..]),
         // Size, Version and each of the points
-        (MetafileEscapes::ENCAPSULATED_POSTSCRIPT, &[
+        (MetafileEscapes::ENCAPSULATED_POSTSCRIPT, vec![0; 32], &[
             3, 7, 8, 15, 16, 23, 24, 31,
         ]),
-        (MetafileEscapes::GETCOLORTABLE, &[0, 1]),
-        (MetafileEscapes::GET_PS_FEATURESETTING, &[0, 3]),
-        (MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE, &[0, 33]),
+        (MetafileEscapes::GETCOLORTABLE, vec![0; 2], &[0, 1]),
+        (MetafileEscapes::GET_PS_FEATURESETTING, vec![0; 4], &[0, 3]),
+        // CommentIdentifier and the fields behind it
+        (
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            enhanced_metafile_fixed_fields(0, 0, 0),
+            &[0, 3, 4, 33],
+        ),
+        // The data of a comment without an EMF, and the bytes behind it
+        (MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE, vec![0; 34], &[
+            33, 34,
+        ]),
     ] {
-        let mut payload = (escape_id as u16).to_le_bytes().to_vec();
-        payload.extend_from_slice(&34_u16.to_le_bytes()); // ByteCount
-        let header_length = payload.len();
+        let mut header = (escape_id as u16).to_le_bytes().to_vec();
+        header.extend_from_slice(&34_u16.to_le_bytes()); // ByteCount
 
         for length in lengths {
-            payload.resize(header_length + length, 0);
+            let payload = [&header[..], &data[..*length]].concat();
             let record = build_record(
                 100,
                 crate::parser::RecordType::META_ESCAPE as u16,
@@ -637,6 +664,133 @@ fn sized_payload_variants_parse() {
                 "{escape_id:?} with ByteCount {byte_count}",
             );
         }
+    }
+}
+
+/// All functions outside of `GENERIC_FUNCTIONS` have an Escape Record Type of
+/// their own. `META_ESCAPE_ENHANCED_METAFILE` has one as well, but without any
+/// data it does not hold an EMF.
+#[test]
+fn functions_without_a_layout_are_generic() {
+    use strum::IntoEnumIterator;
+
+    let actual = MetafileEscapes::iter()
+        .filter(|v| {
+            matches!(
+                parse_escape_record(&build_escape_record(*v, 0, &[])),
+                Ok(META_ESCAPE::GENERIC { .. }),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(actual, GENERIC_FUNCTIONS);
+}
+
+/// MS-WMF requires a function that MetafileEscapes defines.
+#[test]
+fn undefined_functions_are_rejected() {
+    for function in [0x0000_u16, 0x0024, 0x101B, u16::MAX] {
+        let record = build_record(
+            5,
+            crate::parser::RecordType::META_ESCAPE as u16,
+            // EscapeFunction and ByteCount
+            &[function.to_le_bytes(), [0; 2]].concat(),
+        );
+        let err = parse_escape_record(&record).unwrap_err();
+
+        assert!(
+            matches!(err, ParseError::UnexpectedEnumValue { .. }),
+            "function {function:#06X}: {err:?}",
+        );
+    }
+}
+
+#[test]
+fn generic_escapes_keep_their_data() {
+    for escape_id in GENERIC_FUNCTIONS {
+        for (byte_count, expected) in [
+            (0, Some(&[][..])),
+            (3, Some(&[1, 2, 3])),
+            (6, Some(&[1, 2, 3, 4, 5, 6])),
+            // More than the record has
+            (7, None),
+        ] {
+            let record =
+                build_escape_record(escape_id, byte_count, &[1, 2, 3, 4, 5, 6]);
+            let (record_size, record_function, mut reader) =
+                parse_record_header(&record);
+            let actual = match META_ESCAPE::parse(
+                &mut reader,
+                record_size,
+                record_function,
+            ) {
+                Ok(META_ESCAPE::GENERIC {
+                    record_size,
+                    record_function,
+                    escape_function,
+                    byte_count: actual_byte_count,
+                    escape_data,
+                }) => {
+                    assert_eq!(
+                        record_size.consumed_bytes(),
+                        10 + usize::from(byte_count),
+                    );
+                    assert_eq!(record_function, 0x0626);
+                    assert_eq!(escape_function, escape_id);
+                    assert_eq!(actual_byte_count, byte_count);
+                    assert_eq!(reader, [], "the rest of the record is read");
+                    Some(escape_data)
+                }
+                Err(ParseError::FailedReadBuffer { .. }) => None,
+                v => panic!("{escape_id:?}: unexpected result: {v:?}"),
+            };
+
+            assert_eq!(
+                actual.as_deref(),
+                expected,
+                "{escape_id:?} with ByteCount {byte_count}",
+            );
+        }
+    }
+}
+
+/// Among the comments of `META_ESCAPE_ENHANCED_METAFILE`, only those that begin
+/// with `CommentIdentifier`, which reads `WMFC` as text, hold an EMF.
+#[test]
+fn comments_without_an_emf_are_generic() {
+    let mut other_fixed_fields = enhanced_metafile_fixed_fields(0, 0, 0);
+    other_fixed_fields[3] = b'2';
+
+    for (byte_count, payload, expected) in [
+        (8, &b"WMF2data"[..], Some(&b"WMF2data"[..])),
+        // CommentIdentifier in the wrong byte order
+        (8, b"\x43\x46\x4D\x57data", Some(b"\x43\x46\x4D\x57data")),
+        (34, &other_fixed_fields, Some(&other_fixed_fields)),
+        // Not enough data for the identifier
+        (1, b"WMFC", Some(b"W")),
+        (3, b"WMFC", Some(b"WMF")),
+        // The identifier without the other fixed fields
+        (4, b"WMFC", None),
+        // More than the record has
+        (4, b"WM", None),
+        (9, b"WMF2data", None),
+    ] {
+        let record = build_escape_record(
+            MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+            byte_count,
+            payload,
+        );
+        let actual = match parse_escape_record(&record) {
+            Ok(META_ESCAPE::GENERIC { escape_data, .. }) => Some(escape_data),
+            Err(ParseError::FailedReadBuffer { .. }) => None,
+            v => panic!("ByteCount {byte_count}: unexpected result: {v:?}"),
+        };
+
+        assert_eq!(
+            actual.as_deref(),
+            expected,
+            "{payload:?} with ByteCount {byte_count}",
+        );
     }
 }
 

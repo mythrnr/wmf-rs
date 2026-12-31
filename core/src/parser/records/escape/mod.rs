@@ -15,6 +15,7 @@ mod end_doc;
 mod end_path;
 mod eps_printing;
 mod ext_text_out;
+mod generic;
 mod get_color_table;
 mod get_device_units;
 mod get_extended_text_metrics;
@@ -296,6 +297,30 @@ pub enum META_ESCAPE {
         record_function: u16,
         /// ByteCount (2 bytes): A 16-bit unsigned integer that MUST be 0x0000.
         byte_count: u16,
+    },
+    /// The META_ESCAPE Record in the generic format of all escape records.
+    ///
+    /// It holds the functions without an Escape Record Type of their own, and
+    /// the comments of META_ESCAPE_ENHANCED_METAFILE that do not begin with
+    /// the CommentIdentifier of an embedded EMF.
+    GENERIC {
+        /// RecordSize (4 bytes): A 32-bit unsigned integer that defines the
+        /// number of WORD structures, defined in [MS-DTYP] section 2.2.61, in
+        /// the record.
+        record_size: crate::parser::RecordSize,
+        /// RecordFunction (2 bytes): A 16-bit unsigned integer that defines
+        /// this record type. The lower byte MUST match the lower byte of the
+        /// RecordType Enumeration table value META_ESCAPE.
+        record_function: u16,
+        /// EscapeFunction (2 bytes): A 16-bit unsigned integer that defines
+        /// the escape function. The value MUST be from the MetafileEscapes
+        /// Enumeration.
+        escape_function: crate::parser::MetafileEscapes,
+        /// ByteCount (2 bytes): A 16-bit unsigned integer that specifies the
+        /// size, in bytes, of the EscapeData field.
+        byte_count: u16,
+        /// EscapeData (variable): An array of bytes of size ByteCount.
+        escape_data: crate::imports::Vec<u8>,
     },
     /// The GETCOLORTABLE Record gets color table values from the printer
     /// driver.
@@ -864,13 +889,13 @@ impl META_ESCAPE {
             crate::parser::RecordType::META_ESCAPE,
         )?;
 
-        let escape = crate::parser::records::read_with(
+        let escape_function = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::MetafileEscapes::parse,
         )?;
 
-        let record = match escape {
+        let record = match escape_function {
             crate::parser::MetafileEscapes::ABORTDOC => {
                 Self::parse_as_ABORTDOC(buf, record_size, record_function)?
             }
@@ -1088,12 +1113,12 @@ impl META_ESCAPE {
             crate::parser::MetafileEscapes::STARTDOC => {
                 Self::parse_as_STARTDOC(buf, record_size, record_function)?
             }
-            v => {
-                return Err(crate::parser::ParseError::NotSupported {
-                    cause: format!("Metafile Escapes `{v:?}` is not supported")
-                        .into(),
-                });
-            }
+            _ => Self::parse_as_GENERIC(
+                buf,
+                record_size,
+                record_function,
+                escape_function,
+            )?,
         };
 
         Ok(record)
