@@ -6,7 +6,7 @@ impl crate::parser::META_ESCAPE {
     ) -> Result<Self, crate::parser::ParseError> {
         use crate::parser::{
             MetafileEscapes,
-            records::{read_array, read_bytes_field, read_field},
+            records::{read_bytes_field, read_field},
         };
 
         const COMMENT_IDENTIFIER: u32 = 0x4346_4D57;
@@ -18,7 +18,7 @@ impl crate::parser::META_ESCAPE {
         let byte_count: u16 = read_field(buf, &mut record_size)?;
         let data_size = usize::from(byte_count);
         let identifier = if data_size >= size_of_val(&COMMENT_IDENTIFIER) {
-            Some(read_array(buf, &mut record_size)?)
+            Some(crate::parser::records::read_array(buf, &mut record_size)?)
         } else {
             None
         };
