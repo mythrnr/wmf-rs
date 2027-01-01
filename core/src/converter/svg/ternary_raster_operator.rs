@@ -3,9 +3,7 @@ use crate::{
         Bitmap, BitmapColors,
         log_limit::LogLimit,
         svg::{
-            document::Document,
-            node::Node,
-            placement::{Destination, SourcePart},
+            document::Document, node::Node, placement::SourcePart,
             util::url_string,
         },
     },
@@ -67,7 +65,7 @@ impl Source {
 
 pub struct TernaryRasterOperator {
     operation: TernaryRasterOperation,
-    destination: Destination,
+    destination: crate::converter::svg::placement::Destination,
     brush: Arc<crate::parser::Brush>,
     context_colors: crate::converter::ContextColors,
     source: Option<Source>,
@@ -79,7 +77,7 @@ impl TernaryRasterOperator {
     /// to `context_colors`
     pub fn new(
         operation: TernaryRasterOperation,
-        destination: Destination,
+        destination: crate::converter::svg::placement::Destination,
         brush: Arc<crate::parser::Brush>,
         context_colors: crate::converter::ContextColors,
     ) -> Self {
@@ -232,8 +230,8 @@ impl TernaryRasterOperator {
                 Self::blended(self.pattern_rect(document), Self::BLEND_XOR)
             }
             TernaryRasterOperation::MERGECOPY => {
-                // P & S: overlay pattern on source with
-                // multiply blend (P * S approximates P & S)
+                // P & S: source over pattern with multiply
+                // blend (P * S approximates P & S)
                 self.source_with_pattern(document, Self::BLEND_AND, log_limit)?
             }
             TernaryRasterOperation::MERGEPAINT => {

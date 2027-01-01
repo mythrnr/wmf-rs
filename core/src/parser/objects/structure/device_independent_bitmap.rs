@@ -206,7 +206,7 @@ impl Colors {
         color_usage: crate::parser::ColorUsage,
         dib_header_info: &crate::parser::BitmapInfoHeader,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         let mut consumed_bytes: usize = 0;
 
@@ -218,7 +218,7 @@ impl Colors {
                 );
 
                 for _ in 0..colors_length {
-                    let v = read_with(
+                    let v = crate::parser::records::read_with(
                         buf,
                         &mut consumed_bytes,
                         crate::parser::RGBQuad::parse,
@@ -406,6 +406,28 @@ mod tests {
 
             assert_eq!(actual_colors, colors, "{case}");
             assert_eq!(actual_consumed, consumed, "{case}");
+        }
+    }
+
+    #[test]
+    fn color_tables_that_are_cut_off_are_rejected() {
+        let header = header(40, 8, crate::parser::Compression::BI_RGB);
+
+        for len in 0..8 {
+            let err = Colors::parse(
+                &mut &[0; 8][..len],
+                crate::parser::ColorUsage::DIB_RGB_COLORS,
+                &header,
+            )
+            .unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{len} bytes: {err:?}",
+            );
         }
     }
 

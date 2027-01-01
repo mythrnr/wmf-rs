@@ -149,14 +149,20 @@ mod tests {
     #[test]
     fn parse_hatched_brush() {
         // BS_HATCHED = 0x0002 + ColorRef (4 bytes) + HatchStyle (u16,
-        // HS_HORIZONTAL = 0x0000).
+        // HS_CROSS = 0x0004).
         let mut data = Vec::new();
         data.extend_from_slice(&0x0002_u16.to_le_bytes());
         data.extend_from_slice(&[0x10, 0x20, 0x30, 0x00]);
-        data.extend_from_slice(&0x0000_u16.to_le_bytes());
+        data.extend_from_slice(&0x0004_u16.to_le_bytes());
         let mut reader = &data[..];
         let (b, consumed) = Brush::parse(&mut reader).unwrap();
-        assert!(matches!(b, Brush::Hatched { .. }));
+        let Brush::Hatched { color_ref, brush_hatch } = b else {
+            panic!("expected Hatched, got {b:?}");
+        };
+        let color = [color_ref.red, color_ref.green, color_ref.blue];
+
+        assert_eq!(color, [0x10, 0x20, 0x30]);
+        assert_eq!(brush_hatch, crate::parser::HatchStyle::HS_CROSS);
         assert_eq!(consumed, 8);
     }
 
@@ -247,23 +253,62 @@ mod tests {
     }
 
     #[test]
-    fn parse_rejects_invalid_data() {
-        for (desc, data) in [
-            ("BS_SOLID without a color", &[0x00, 0x00][..]),
-            ("BS_DIBPATTERNPT with an undefined ColorUsage", &[
-                0x06, 0x00, 0x03, 0x00, 0x00, 0x00, 12, 0, 0, 0, 1, 0, 1, 0, 1,
-                0, 24, 0, 0x10, 0x20, 0x30, 0x00,
-            ]),
-            ("BS_DIBPATTERNPT without the high-order word of ColorRef", &[
-                0x06, 0x00, 0x00, 0x00,
-            ]),
-            ("BS_DIBPATTERNPT with a DIB that is cut off", &[
-                0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 12, 0, 0, 0, 1, 0, 1, 0, 1,
-                0, 24, 0, 0x10, 0x20, 0x30,
-            ]),
+    fn parse_rejects_brushes_that_are_cut_off() {
+        // A bitmap of 1 x 1 pixels with 24 bits, as a DIB and as a Bitmap16
+        const DIB: [u8; 16] =
+            [12, 0, 0, 0, 1, 0, 1, 0, 1, 0, 24, 0, 0x10, 0x20, 0x30, 0];
+        const BITMAP16: [u8; 14] =
+            [0, 0, 1, 0, 1, 0, 4, 0, 1, 24, 0x10, 0x20, 0x30, 0];
+
+        for (style, content) in [
+            (crate::parser::BrushStyle::BS_SOLID, &[][..]),
+            (crate::parser::BrushStyle::BS_NULL, &[]),
+            (crate::parser::BrushStyle::BS_HATCHED, &[0, 0]),
+            (crate::parser::BrushStyle::BS_PATTERN, &BITMAP16),
+            (crate::parser::BrushStyle::BS_DIBPATTERNPT, &DIB),
         ] {
-            let mut reader = data;
-            assert!(Brush::parse(&mut reader).is_err(), "{desc}");
+            let style_bytes = (style as u16).to_le_bytes();
+            let data = [&style_bytes[..], &[0; 4], content].concat();
+
+            let (_, consumed) = Brush::parse(&mut &data[..]).unwrap();
+            assert_eq!(consumed, data.len(), "{style:?}");
+
+            for len in 0..data.len() {
+                assert!(
+                    matches!(
+                        Brush::parse(&mut &data[..len]),
+                        Err(crate::parser::ParseError::FailedReadBuffer { .. }),
+                    ),
+                    "{style:?} with {len} bytes",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn parse_rejects_unusable_values() {
+        for (style, color_usage, expected) in [
+            (0x0004_u16, 0x0000_u16, "not supported: BrushStyle BS_INDEXED"),
+            (0x0005, 0x0000, "not supported: BrushStyle BS_DIBPATTERN"),
+            (0x0007, 0x0000, "not supported: BrushStyle BS_PATTERN8X8"),
+            (0x0008, 0x0000, "not supported: BrushStyle BS_DIBPATTERN8X8"),
+            (0x0009, 0x0000, "not supported: BrushStyle BS_MONOPATTERN"),
+            (0x000A, 0x0000, "unexpected enum value: "),
+            (0x0006, 0x0003, "unexpected enum value: "),
+        ] {
+            let mut data = [style, color_usage].map(u16::to_le_bytes).concat();
+            // The high-order word of ColorRef, and a DIB of 1 x 1 pixels with
+            // 24 bits
+            for value in [0_u16, 12, 0, 1, 1, 1, 24, 0, 0] {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+
+            let message = Brush::parse(&mut &data[..]).unwrap_err().to_string();
+
+            assert!(
+                message.starts_with(expected),
+                "{style:#06X} {color_usage:#06X}: {message}",
+            );
         }
     }
 }

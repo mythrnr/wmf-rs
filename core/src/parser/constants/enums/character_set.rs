@@ -21,7 +21,7 @@ pub enum CharacterSet {
     DEFAULT_CHARSET = 0x00000001,
     /// Specifies a character set of symbols.
     SYMBOL_CHARSET = 0x00000002,
-    /// This value is not supported.
+    /// Specifies the Apple Macintosh character set.
     MAC_CHARSET = 0x0000004D,
     /// Specifies the Japanese character set.
     SHIFTJIS_CHARSET = 0x00000080,

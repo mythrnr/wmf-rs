@@ -67,9 +67,7 @@ impl META_EXTTEXTOUT {
     ) -> Result<Self, crate::parser::ParseError> {
         use strum::IntoEnumIterator;
 
-        use crate::parser::records::{
-            discard_bytes, read_bytes_field, read_field, read_with,
-        };
+        use crate::parser::records::{read_bytes_field, read_field, read_with};
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -111,7 +109,7 @@ impl META_EXTTEXTOUT {
             read_bytes_field(buf, &mut record_size, string_length as usize)?;
 
         if string_length % 2 != 0 {
-            discard_bytes(buf, &mut record_size, 1)?;
+            crate::parser::records::discard_bytes(buf, &mut record_size, 1)?;
         }
 
         let mut dx = vec![];

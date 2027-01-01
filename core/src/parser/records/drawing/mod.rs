@@ -38,7 +38,7 @@ fn read_points<R: crate::Read>(
     (i16, crate::imports::Vec<crate::parser::PointS>),
     crate::parser::ParseError,
 > {
-    use crate::parser::records::{read_field, read_with};
+    use crate::parser::records::read_field;
 
     let number_of_points = read_field(buf, record_size)?;
 
@@ -51,7 +51,7 @@ fn read_points<R: crate::Read>(
         crate::imports::Vec::with_capacity(number_of_points as usize);
 
     for _ in 0..number_of_points {
-        a_points.push(read_with(
+        a_points.push(crate::parser::records::read_with(
             buf,
             record_size,
             crate::parser::PointS::parse,

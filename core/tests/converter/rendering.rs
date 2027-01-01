@@ -180,13 +180,14 @@ fn text_out(text: &[u8]) -> Vec<u8> {
 }
 
 const ETO_CLIPPED: i16 = 0x0004;
+const ETO_OPAQUE: i16 = 0x0002;
 
-/// Draws `text` at (60, 50). With `ETO_CLIPPED`, it is clipped to the
-/// rectangle (1, 2)-(30, 40).
+/// Draws `text` at (60, 50). `ETO_CLIPPED` and `ETO_OPAQUE` use the rectangle
+/// (1, 2)-(30, 40).
 fn ext_text_out(text: &[u8], options: i16, dx: &[i16]) -> Vec<u8> {
     let length = i16::try_from(text.len()).unwrap();
     let mut params = words(&[50, 60, length, options]);
-    if options == ETO_CLIPPED {
+    if options & (ETO_CLIPPED | ETO_OPAQUE) != 0 {
         params.extend(words(&[1, 2, 30, 40]));
     }
     params.extend(text);
@@ -1745,7 +1746,6 @@ fn round_corners_are_scaled() {
 fn text_backgrounds_have_the_background_color() {
     const TRANSPARENT: i16 = 1;
     const OPAQUE: i16 = 2;
-    const ETO_OPAQUE: i16 = 0x0002;
 
     let ext_text_out = |text: &[u8], options| {
         // Y, X, StringLength, fwOpts, Rectangle
@@ -1863,6 +1863,34 @@ fn backgrounds_of_rotated_texts_are_rotated() {
     );
 }
 
+/// The font size is 20, and the text starts at 50. East Asian fonts have a
+/// lower baseline.
+#[test]
+fn baseline_depends_on_the_charset() {
+    for (charset, y) in [
+        (0, 66), // ANSI
+        (SHIFT_JIS, 70),
+        (129, 70), // HANGUL
+        (130, 70), // JOHAB
+        (134, 70), // GB2312
+        (136, 70), // CHINESEBIG5
+    ] {
+        let data = super::wmf(1, &[
+            create_font(&FontParams { charset, ..FONT }),
+            select(0),
+            text_out(b"a"),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.contains(&format!(r#"x="60" y="{y}">a</text>"#)),
+            "{charset}: {svg}",
+        );
+    }
+}
+
 /// The window is stretched to three times its width and twice its height.
 #[test]
 fn texts_are_scaled() {
@@ -1910,6 +1938,12 @@ fn texts_are_scaled() {
             ],
             vec![r#"d="M 54 0 L 30 20""#],
         ),
+        ("Clip", vec![ext_text_out(b"a", ETO_CLIPPED, &[])], vec![
+            r#"<clipPath id="clip_text0"><rect height="76" width="87" x="3" y="4">"#,
+        ]),
+        ("Opaque rectangle", vec![ext_text_out(b"a", ETO_OPAQUE, &[])], vec![
+            r#"height="76" stroke="none" width="87" x="3" y="4""#,
+        ]),
     ] {
         let mut all = vec![
             record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC

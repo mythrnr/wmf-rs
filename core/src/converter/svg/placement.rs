@@ -1,15 +1,11 @@
-use crate::{
-    converter::svg::node::Node,
-    imports::*,
-    parser::{PointS, Rect},
-};
+use crate::{converter::svg::node::Node, imports::*, parser::PointS};
 
 /// Where a bitmap is drawn, in SVG units.
 #[derive(Clone, Debug)]
 pub struct Destination {
+    bounds: crate::parser::Rect,
     mirrored_x: bool,
     mirrored_y: bool,
-    rect: Rect,
 }
 
 impl Destination {
@@ -17,21 +13,21 @@ impl Destination {
     /// first pixel goes and the opposite one.
     pub fn new(first: &PointS, last: &PointS) -> Self {
         Self {
-            mirrored_x: last.x < first.x,
-            mirrored_y: last.y < first.y,
-            rect: Rect {
+            bounds: crate::parser::Rect {
                 left: first.x.min(last.x),
                 top: first.y.min(last.y),
                 right: first.x.max(last.x),
                 bottom: first.y.max(last.y),
             },
+            mirrored_x: last.x < first.x,
+            mirrored_y: last.y < first.y,
         }
     }
 }
 
 impl Destination {
-    pub fn bounds(&self) -> &Rect {
-        &self.rect
+    pub fn bounds(&self) -> &crate::parser::Rect {
+        &self.bounds
     }
 
     /// Returns an element that shows `part` of the image at `url`, which has
@@ -44,24 +40,23 @@ impl Destination {
     ) -> Node {
         // The size of a bitmap often has other proportions than its
         // destination, which SVG would keep.
-        let image = Node::new("image")
-            .set_string("preserveAspectRatio", "none")
-            .set_string("href", url);
+        let stretched =
+            |name| Node::new(name).set_string("preserveAspectRatio", "none");
+        let image = stretched("image").set_string("href", url);
         let node = match part.filter(|part| part.is_cut_from(width, height)) {
             Some(part) => {
                 let view_box = format!(
                     "{} {} {} {}",
                     part.x, part.y, part.width, part.height,
                 );
-                let cut = self
-                    .place(Node::new("svg"))
+                let cut = stretched("svg")
+                    .set_rect(&self.bounds)
                     .set_string("viewBox", view_box)
-                    .set_string("preserveAspectRatio", "none")
                     .add(image.set("width", width).set("height", height));
 
                 Node::new("g").add(cut)
             }
-            None => self.place(image),
+            None => image.set_rect(&self.bounds),
         };
 
         let mirrored_x =
@@ -79,7 +74,7 @@ impl Destination {
                 (1, 0)
             }
         };
-        let Rect { left, top, right, bottom } = self.rect;
+        let crate::parser::Rect { left, top, right, bottom } = self.bounds;
         let (scale_x, x) = axis(mirrored_x, left, right);
         let (scale_y, y) = axis(mirrored_y, top, bottom);
 
@@ -89,18 +84,9 @@ impl Destination {
         )
     }
 
-    fn place(&self, node: Node) -> Node {
-        let Rect { left, top, right, bottom } = self.rect;
-
-        node.set("x", left)
-            .set("y", top)
-            .set("width", i32::from(right) - i32::from(left))
-            .set("height", i32::from(bottom) - i32::from(top))
-    }
-
     /// Returns a rectangle that covers the destination.
     pub fn rect(&self) -> Node {
-        self.place(Node::new("rect"))
+        Node::new("rect").set_rect(&self.bounds)
     }
 }
 
@@ -234,8 +220,15 @@ mod tests {
             let actual = image
                 .split_once("viewBox=\"")
                 .and_then(|(_, rest)| rest.split('"').next());
+            // The image, and the element that cuts out the part.
+            let stretched = if view_box.is_some() { 2 } else { 1 };
 
             assert_eq!(actual, view_box, "{desc}: {image}");
+            assert_eq!(
+                image.matches(r#"preserveAspectRatio="none""#).count(),
+                stretched,
+                "{desc}: {image}",
+            );
         }
     }
 }

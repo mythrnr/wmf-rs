@@ -25,7 +25,7 @@ impl LogBrush {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{discard_bytes, read_with};
+        use crate::parser::records::discard_bytes;
 
         const BRUSH_HATCH_SIZE: usize = 2;
         const COLOR_REF_SIZE: usize = size_of::<crate::parser::ColorRef>();
@@ -33,7 +33,7 @@ impl LogBrush {
         const IGNORED_FIELDS_SIZE: usize = COLOR_REF_SIZE + BRUSH_HATCH_SIZE;
 
         let mut consumed_bytes: usize = 0;
-        let style = read_with(
+        let style = crate::parser::records::read_with(
             buf,
             &mut consumed_bytes,
             crate::parser::BrushStyle::parse,
@@ -50,12 +50,12 @@ impl LogBrush {
                 Self::DIBPatternPT
             }
             crate::parser::BrushStyle::BS_HATCHED => {
-                let color_ref = read_with(
+                let color_ref = crate::parser::records::read_with(
                     buf,
                     &mut consumed_bytes,
                     crate::parser::ColorRef::parse,
                 )?;
-                let brush_hatch = read_with(
+                let brush_hatch = crate::parser::records::read_with(
                     buf,
                     &mut consumed_bytes,
                     crate::parser::HatchStyle::parse,
@@ -69,7 +69,7 @@ impl LogBrush {
                 Self::Pattern
             }
             crate::parser::BrushStyle::BS_SOLID => {
-                let color_ref = read_with(
+                let color_ref = crate::parser::records::read_with(
                     buf,
                     &mut consumed_bytes,
                     crate::parser::ColorRef::parse,
@@ -137,5 +137,40 @@ mod tests {
         let data = 0x0000_u16.to_le_bytes();
         let mut reader = &data[..];
         assert!(LogBrush::parse(&mut reader).is_err());
+    }
+
+    #[test]
+    fn parse_rejects_hatched_brushes_that_are_cut_off() {
+        // BrushStyle, ColorRef and BrushHatch
+        let data = [2, 0, 0x10, 0x20, 0x30, 0, 5, 0];
+
+        let (_, consumed) = LogBrush::parse(&mut &data[..]).unwrap();
+        assert_eq!(consumed, data.len());
+
+        for len in 0..data.len() {
+            assert!(
+                matches!(
+                    LogBrush::parse(&mut &data[..len]),
+                    Err(crate::parser::ParseError::FailedReadBuffer { .. }),
+                ),
+                "{len} bytes",
+            );
+        }
+    }
+
+    #[test]
+    fn parse_rejects_undefined_values() {
+        for (style, hatch) in [(0x000A_u16, 0x0000_u16), (0x0002, 0x0006)] {
+            let data = [style, 0, 0, hatch].map(u16::to_le_bytes).concat();
+            let err = LogBrush::parse(&mut &data[..]).unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::UnexpectedEnumValue { .. }
+                ),
+                "style {style}, hatch {hatch}: {err:?}",
+            );
+        }
     }
 }

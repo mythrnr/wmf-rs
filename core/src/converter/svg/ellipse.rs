@@ -2,7 +2,7 @@
 
 use crate::{
     converter::svg::{node::Data, util::round_to_hundredths},
-    parser::{PointS, Rect},
+    parser::PointS,
 };
 
 /// An ellipse in SVG units.
@@ -12,21 +12,6 @@ pub struct Ellipse {
     pub center_y: f32,
     pub rx: f32,
     pub ry: f32,
-}
-
-impl From<&Rect> for Ellipse {
-    /// Returns the ellipse that is bounded by `v`, given in SVG units.
-    fn from(v: &Rect) -> Self {
-        let (left, right) = (f32::from(v.left), f32::from(v.right));
-        let (top, bottom) = (f32::from(v.top), f32::from(v.bottom));
-
-        Self {
-            center_x: f32::midpoint(left, right),
-            center_y: f32::midpoint(top, bottom),
-            rx: (right - left).abs() / 2.0,
-            ry: (bottom - top).abs() / 2.0,
-        }
-    }
 }
 
 impl Ellipse {
@@ -55,6 +40,21 @@ impl Ellipse {
     }
 }
 
+impl From<&crate::parser::Rect> for Ellipse {
+    /// Returns the ellipse that is bounded by `v`, given in SVG units.
+    fn from(v: &crate::parser::Rect) -> Self {
+        let (left, right) = (f32::from(v.left), f32::from(v.right));
+        let (top, bottom) = (f32::from(v.top), f32::from(v.bottom));
+
+        Self {
+            center_x: f32::midpoint(left, right),
+            center_y: f32::midpoint(top, bottom),
+            rx: (right - left).abs() / 2.0,
+            ry: (bottom - top).abs() / 2.0,
+        }
+    }
+}
+
 /// A part of an ellipse, which runs counterclockwise from one direction to
 /// another. If both are the same, it is the whole ellipse.
 #[derive(Clone, Debug)]
@@ -79,7 +79,7 @@ impl EllipticalArc {
 
 impl EllipticalArc {
     /// Returns the smallest rectangle of whole coordinates around the arc.
-    pub fn bounds(&self) -> Rect {
+    pub fn bounds(&self) -> crate::parser::Rect {
         let extremes = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
             .into_iter()
             .filter(|direction| self.contains(*direction))
@@ -95,7 +95,7 @@ impl EllipticalArc {
             bottom = bottom.max(y);
         }
 
-        Rect {
+        crate::parser::Rect {
             left: left.floor() as i16,
             top: top.floor() as i16,
             right: right.ceil() as i16,
@@ -236,7 +236,7 @@ mod tests {
                 50, 20, 100, 40,
             ]),
         ] {
-            let ellipse = Ellipse::from(&Rect {
+            let ellipse = Ellipse::from(&crate::parser::Rect {
                 left: 0,
                 top: 20,
                 right: 100,
@@ -247,7 +247,7 @@ mod tests {
                 &PointS { x: start.0, y: start.1 },
                 &PointS { x: end.0, y: end.1 },
             );
-            let Rect { left, top, right, bottom } = arc.bounds();
+            let crate::parser::Rect { left, top, right, bottom } = arc.bounds();
 
             assert_eq!(String::from(arc.outline()), outline, "{desc}");
             assert_eq!([left, top, right, bottom], bounds, "{desc}");
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn the_largest_rectangle_does_not_overflow() {
-        let ellipse = Ellipse::from(&Rect {
+        let ellipse = Ellipse::from(&crate::parser::Rect {
             left: i16::MIN,
             top: i16::MIN,
             right: i16::MAX,

@@ -106,6 +106,16 @@ impl Node {
         self.set_string(name, value.to_string())
     }
 
+    /// Sets the position and the size to those of `rect`.
+    pub fn set_rect(self, rect: &crate::parser::Rect) -> Self {
+        let crate::parser::Rect { left, top, right, bottom } = rect;
+
+        self.set("x", left)
+            .set("y", top)
+            .set("width", i32::from(*right) - i32::from(*left))
+            .set("height", i32::from(*bottom) - i32::from(*top))
+    }
+
     /// Like `set`, but takes over an owned value or a fixed one instead of
     /// copying it.
     pub fn set_string(

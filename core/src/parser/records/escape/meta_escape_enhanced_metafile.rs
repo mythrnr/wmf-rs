@@ -4,10 +4,7 @@ impl crate::parser::META_ESCAPE {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::{
-            MetafileEscapes,
-            records::{read_bytes_field, read_field},
-        };
+        use crate::parser::{MetafileEscapes, records::read_field};
 
         const COMMENT_IDENTIFIER: u32 = 0x4346_4D57;
         /// The size of the fields from CommentIdentifier to
@@ -29,7 +26,7 @@ impl crate::parser::META_ESCAPE {
         if identifier != Some(COMMENT_IDENTIFIER.to_le_bytes()) {
             let mut escape_data =
                 identifier.map(crate::imports::Vec::from).unwrap_or_default();
-            escape_data.extend(read_bytes_field(
+            escape_data.extend(crate::parser::records::read_bytes_field(
                 buf,
                 &mut record_size,
                 data_size - escape_data.len(),
@@ -76,7 +73,7 @@ impl crate::parser::META_ESCAPE {
             u32::from(byte_count),
         )?;
 
-        let enhanced_metafile_data = read_bytes_field(
+        let enhanced_metafile_data = crate::parser::records::read_bytes_field(
             buf,
             &mut record_size,
             current_record_size as usize,

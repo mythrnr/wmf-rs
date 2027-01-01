@@ -4,10 +4,10 @@ impl crate::parser::META_ESCAPE {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         let byte_count = read_field(buf, &mut record_size)?;
-        let clip_function = read_with(
+        let clip_function = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::PostScriptClipping::parse,

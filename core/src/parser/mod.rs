@@ -147,7 +147,7 @@ impl From<ReadError> for ParseError {
 }
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
-#[snafu(display("failed to read buffer: {cause}"))]
+#[snafu(display("{cause}"))]
 pub struct ReadError {
     cause: crate::imports::String,
 }
@@ -584,12 +584,10 @@ mod tests {
 
     #[test]
     fn null_characters_are_removed() {
-        use crate::parser::CharacterSet;
-
         for charset in [
-            CharacterSet::ANSI_CHARSET,
-            CharacterSet::OEM_CHARSET,
-            CharacterSet::JOHAB_CHARSET,
+            crate::parser::CharacterSet::ANSI_CHARSET,
+            crate::parser::CharacterSet::OEM_CHARSET,
+            crate::parser::CharacterSet::JOHAB_CHARSET,
         ] {
             let text = super::bytes_into_utf8(b"a\0b\0", charset);
 
@@ -804,14 +802,15 @@ mod tests {
             }
         }
 
-        assert_eq!(
-            super::read::<_, 4>(&mut &[0; 3][..]).unwrap_err().to_string(),
-            "failed to read buffer: expected 4 bytes read, but the data ended \
-             early (unexpected end of record or stream)",
-        );
-        assert_eq!(
-            super::read::<_, 4>(&mut BrokenReader).unwrap_err().to_string(),
-            "failed to read buffer: TimedOut",
-        );
+        for (result, expected) in [
+            (
+                super::read::<_, 4>(&mut &[0; 3][..]),
+                "expected 4 bytes read, but the data ended early (unexpected \
+                 end of record or stream)",
+            ),
+            (super::read::<_, 4>(&mut BrokenReader), "TimedOut"),
+        ] {
+            assert_eq!(result.unwrap_err().to_string(), expected);
+        }
     }
 }

@@ -252,13 +252,13 @@ impl Document {
 }
 
 #[derive(Clone, Debug)]
-enum Fill {
+pub enum Fill {
     Pattern { pattern: Node },
     Value { value: String },
 }
 
 impl Fill {
-    const NONE: &str = "none";
+    pub const NONE: &str = "none";
 
     fn image_pattern(
         bitmap: &crate::converter::Bitmap,

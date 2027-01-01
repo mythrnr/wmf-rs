@@ -168,6 +168,21 @@ mod tests {
     }
 
     #[test]
+    fn parse_accepts_every_color_space() {
+        use strum::IntoEnumIterator;
+
+        let mut data = build_payload(FIXED_PREFIX);
+
+        for color_space in crate::parser::LogicalColorSpace::iter() {
+            data[12..16].copy_from_slice(&(color_space as u32).to_le_bytes());
+
+            let (lcs, _) = LogColorSpaceW::parse(&mut &data[..]).unwrap();
+
+            assert_eq!(lcs.color_space_type, color_space);
+        }
+    }
+
+    #[test]
     fn parse_decodes_filename() {
         const LEN: usize = FILENAME_SIZE as usize;
 

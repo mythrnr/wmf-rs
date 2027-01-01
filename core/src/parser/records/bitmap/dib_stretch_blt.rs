@@ -131,14 +131,14 @@ impl META_DIBSTRETCHBLT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_DIBSTRETCHBLT,
         )?;
 
-        let raster_operation = read_with(
+        let raster_operation = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::TernaryRasterOperation::parse,
@@ -174,7 +174,7 @@ impl META_DIBSTRETCHBLT {
                 x_dest,
             }
         } else {
-            let target = read_with(
+            let target = crate::parser::records::read_with(
                 buf,
                 &mut record_size,
                 super::parse_dib_without_color_usage,
