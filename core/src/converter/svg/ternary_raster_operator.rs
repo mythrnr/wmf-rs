@@ -133,7 +133,11 @@ impl TernaryRasterOperator {
                 )
             },
         );
-        let filter = Node::new("filter").add(transfer);
+        // The default, linearRGB, would invert the amount of light instead of
+        // the values of the colors.
+        let filter = Node::new("filter")
+            .set_string("color-interpolation-filters", "sRGB")
+            .add(transfer);
 
         url_string(&document.define_with_id("rop_inv", filter))
     }

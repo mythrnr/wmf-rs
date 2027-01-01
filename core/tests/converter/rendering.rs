@@ -1147,7 +1147,7 @@ fn raster_operations() {
             "NOTSRCCOPY",
             dib_bit_blt(Rop::NOTSRCCOPY),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
@@ -1182,7 +1182,7 @@ fn raster_operations() {
             "NOTSRCERASE",
             dib_bit_blt(Rop::NOTSRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
@@ -1210,21 +1210,21 @@ fn raster_operations() {
             "MERGEPAINT",
             dib_bit_blt(Rop::MERGEPAINT),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "PATPAINT",
             dib_bit_blt(Rop::PATPAINT),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
             ),
         ),
         case(
             "PN",
             dib_bit_blt(Rop::PN),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
