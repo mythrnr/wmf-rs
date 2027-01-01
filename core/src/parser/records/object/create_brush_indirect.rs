@@ -68,7 +68,7 @@ impl META_CREATEBRUSHINDIRECT {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::{Brush, ColorRef, HatchStyle, LogBrush};
+    use crate::parser::{Brush, ColorRef, LogBrush};
 
     #[test]
     fn create_brush_falls_back_to_black() {
@@ -86,25 +86,24 @@ mod tests {
             _ => false,
         };
 
-        for log_brush in
-            [LogBrush::DIBPattern, LogBrush::DIBPatternPT, LogBrush::Pattern]
-        {
-            assert!(is_solid(create(log_brush), (0, 0, 0)));
+        for (log_brush, rgb) in [
+            (LogBrush::DIBPattern, (0, 0, 0)),
+            (LogBrush::DIBPatternPT, (0, 0, 0)),
+            (LogBrush::Pattern, (0, 0, 0)),
+            (LogBrush::Solid { color_ref: color_ref() }, (1, 2, 3)),
+        ] {
+            assert!(is_solid(create(log_brush), rgb));
         }
 
-        assert!(is_solid(
-            create(LogBrush::Solid { color_ref: color_ref() }),
-            (1, 2, 3),
-        ));
         assert!(matches!(create(LogBrush::Null), Brush::Null));
         assert!(matches!(
             create(LogBrush::Hatched {
                 color_ref: color_ref(),
-                brush_hatch: HatchStyle::HS_CROSS,
+                brush_hatch: crate::parser::HatchStyle::HS_CROSS,
             }),
             Brush::Hatched {
                 color_ref: ColorRef { red: 1, green: 2, blue: 3, .. },
-                brush_hatch: HatchStyle::HS_CROSS,
+                brush_hatch: crate::parser::HatchStyle::HS_CROSS,
             },
         ));
     }

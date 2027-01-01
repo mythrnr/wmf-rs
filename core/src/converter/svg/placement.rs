@@ -220,8 +220,15 @@ mod tests {
             let actual = image
                 .split_once("viewBox=\"")
                 .and_then(|(_, rest)| rest.split('"').next());
+            // The image, and the element that cuts out the part.
+            let stretched = if view_box.is_some() { 2 } else { 1 };
 
             assert_eq!(actual, view_box, "{desc}: {image}");
+            assert_eq!(
+                image.matches(r#"preserveAspectRatio="none""#).count(),
+                stretched,
+                "{desc}: {image}",
+            );
         }
     }
 }

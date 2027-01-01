@@ -410,6 +410,28 @@ mod tests {
     }
 
     #[test]
+    fn color_tables_that_are_cut_off_are_rejected() {
+        let header = header(40, 8, crate::parser::Compression::BI_RGB);
+
+        for len in 0..8 {
+            let err = Colors::parse(
+                &mut &[0; 8][..len],
+                crate::parser::ColorUsage::DIB_RGB_COLORS,
+                &header,
+            )
+            .unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{len} bytes: {err:?}",
+            );
+        }
+    }
+
+    #[test]
     fn core_headers_have_a_color_table_for_indexed_colors() {
         use crate::parser::ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
 

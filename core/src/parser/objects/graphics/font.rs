@@ -630,38 +630,30 @@ mod tests {
     fn fallback_facename_depends_on_charset() {
         use crate::parser::CharacterSet;
 
-        for (charset, bytes, expected) in [
-            (CharacterSet::ANSI_CHARSET, &b"\xE1"[..], Some(("á", &[][..]))),
-            (CharacterSet::DEFAULT_CHARSET, b"\xE1", Some(("á", &[]))),
-            (CharacterSet::MAC_CHARSET, b"\xE1", Some(("á", &[]))),
-            (CharacterSet::GREEK_CHARSET, b"\xE1", Some(("á", &["α"]))),
-            (CharacterSet::GREEK_CHARSET, b"Arial", Some(("Arial", &[]))),
+        for (charset, bytes, facename, fallback) in [
+            (CharacterSet::ANSI_CHARSET, &b"\xE1"[..], "á", &[][..]),
+            (CharacterSet::DEFAULT_CHARSET, b"\xE1", "á", &[]),
+            (CharacterSet::MAC_CHARSET, b"\xE1", "á", &[]),
+            (CharacterSet::GREEK_CHARSET, b"\xE1", "á", &["α"]),
+            (CharacterSet::GREEK_CHARSET, b"Arial", "Arial", &[]),
             // Names are never decoded as symbols.
-            (CharacterSet::SYMBOL_CHARSET, b"a", Some(("a", &[]))),
-            (
-                CharacterSet::SHIFTJIS_CHARSET,
-                b"\x82\xA0",
-                Some(("‚\u{A0}", &["あ"])),
-            ),
-            (CharacterSet::OEM_CHARSET, b"\x82", Some(("‚", &["é"]))),
-            (CharacterSet::JOHAB_CHARSET, b"\x88\x61", Some(("ˆa", &[]))),
+            (CharacterSet::SYMBOL_CHARSET, b"a", "a", &[]),
+            (CharacterSet::SHIFTJIS_CHARSET, b"\x82\xA0", "‚\u{A0}", &["あ"]),
+            (CharacterSet::OEM_CHARSET, b"\x82", "‚", &["é"]),
+            (CharacterSet::JOHAB_CHARSET, b"\x88\x61", "ˆa", &[]),
             // The first half of a character of two bytes
-            (CharacterSet::SHIFTJIS_CHARSET, b"\x82", Some(("‚", &[]))),
+            (CharacterSet::SHIFTJIS_CHARSET, b"\x82", "‚", &[]),
         ] {
             let mut data = build_font(bytes);
             data[13] = charset as u8;
 
-            let actual = Font::parse(&mut &data[..])
-                .ok()
-                .map(|(font, _)| (font.facename, font.fallback_facename));
-            let expected = expected.map(|(facename, fallback)| {
-                (
-                    facename.to_owned(),
-                    fallback.iter().map(|&v| v.to_owned()).collect::<Vec<_>>(),
-                )
-            });
+            let (font, _) = Font::parse(&mut &data[..]).unwrap();
 
-            assert_eq!(actual, expected, "{charset:?} {bytes:?}");
+            assert_eq!(font.facename, facename, "{charset:?} {bytes:?}");
+            assert_eq!(
+                font.fallback_facename, fallback,
+                "{charset:?} {bytes:?}",
+            );
         }
     }
 }

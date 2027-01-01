@@ -10,8 +10,7 @@ use crate::{
     parser::{
         META_ESCAPE, MetafileEscapes, ParseError,
         records::test_helpers::{
-            build_escape_record, build_record, parse_escape_record,
-            parse_record_header,
+            build_escape_record, parse_escape_record, parse_record_header,
         },
     },
 };
@@ -273,6 +272,10 @@ fn invalid_payloads_are_rejected() {
     for (escape_id, byte_count, payload, expected) in [
         (MetafileEscapes::CLIP_TO_PATH, 3, vec![0; 4], "byte_count"),
         (MetafileEscapes::CLIP_TO_PATH, 6, vec![0; 6], "byte_count"),
+        (MetafileEscapes::DRAWPATTERNRECT, 19, vec![0; 20], "byte_count"),
+        (MetafileEscapes::DRAWPATTERNRECT, 22, vec![0; 22], "byte_count"),
+        (MetafileEscapes::EPSPRINTING, 1, vec![0; 2], "byte_count"),
+        (MetafileEscapes::EPSPRINTING, 4, vec![0; 4], "byte_count"),
         // The record data ends 12 bytes behind the beginning of the record.
         (
             MetafileEscapes::GETCOLORTABLE,
@@ -289,6 +292,16 @@ fn invalid_payloads_are_rejected() {
         ),
         (MetafileEscapes::GET_PS_FEATURESETTING, 3, vec![0; 4], "byte_count"),
         (MetafileEscapes::GET_PS_FEATURESETTING, 6, vec![0; 6], "byte_count"),
+        (MetafileEscapes::QUERYESCSUPPORT, 1, vec![1, 0], "byte_count"),
+        (MetafileEscapes::QUERYESCSUPPORT, 4, vec![1, 0, 0, 0], "byte_count"),
+        (MetafileEscapes::SETCOPYCOUNT, 1, vec![0; 2], "byte_count"),
+        (MetafileEscapes::SETCOPYCOUNT, 4, vec![0; 4], "byte_count"),
+        (MetafileEscapes::SETLINECAP, 3, vec![0; 4], "byte_count"),
+        (MetafileEscapes::SETLINECAP, 6, vec![0; 6], "byte_count"),
+        (MetafileEscapes::SETLINEJOIN, 3, vec![0; 4], "byte_count"),
+        (MetafileEscapes::SETLINEJOIN, 6, vec![0; 6], "byte_count"),
+        (MetafileEscapes::SETMITERLIMIT, 3, vec![0; 4], "byte_count"),
+        (MetafileEscapes::SETMITERLIMIT, 6, vec![0; 6], "byte_count"),
         // ByteCount must be below 260.
         (MetafileEscapes::STARTDOC, 300, vec![0x41; 300], "byte_count"),
         (
@@ -419,8 +432,52 @@ fn truncated_payloads_are_rejected() {
 
         for length in lengths {
             let payload = [&header[..], &data[..*length]].concat();
-            let record = build_record(
+            let record = crate::parser::records::test_helpers::build_record(
                 100,
+                crate::parser::RecordType::META_ESCAPE as u16,
+                &payload,
+            );
+            let err = parse_escape_record(&record).unwrap_err();
+
+            assert!(
+                matches!(err, ParseError::FailedReadBuffer { .. }),
+                "escape {escape_id:?} with {length} bytes: {err:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn undefined_values_are_rejected() {
+    for (escape_id, payload) in [
+        (MetafileEscapes::CLIP_TO_PATH, &[3, 0, 0, 0][..]),
+        (MetafileEscapes::QUERYESCSUPPORT, &[0, 0]),
+        (MetafileEscapes::SETLINECAP, &[3, 0, 0, 0]),
+        (MetafileEscapes::SETLINEJOIN, &[3, 0, 0, 0]),
+    ] {
+        let record =
+            build_escape_record(escape_id, payload.len() as u16, payload);
+        let err = parse_escape_record(&record).unwrap_err();
+
+        assert!(
+            matches!(err, ParseError::UnexpectedEnumValue { .. }),
+            "escape {escape_id:?}: {err:?}",
+        );
+    }
+}
+
+/// RecordSize does not count ByteCount, because skipping the missing bytes
+/// would fail as well.
+#[test]
+fn truncated_byte_counts_are_rejected() {
+    // An escape with data, and one without
+    for escape_id in [MetafileEscapes::PASSTHROUGH, MetafileEscapes::BEGIN_PATH]
+    {
+        for length in [0, 1] {
+            let escape_id_bytes = (escape_id as u16).to_le_bytes();
+            let payload = [&escape_id_bytes[..], &[0; 2][..length]].concat();
+            let record = crate::parser::records::test_helpers::build_record(
+                4,
                 crate::parser::RecordType::META_ESCAPE as u16,
                 &payload,
             );
@@ -718,7 +775,7 @@ fn functions_without_a_layout_are_generic() {
 #[test]
 fn undefined_functions_are_rejected() {
     for function in [0x0000_u16, 0x0024, 0x101B, u16::MAX] {
-        let record = build_record(
+        let record = crate::parser::records::test_helpers::build_record(
             5,
             crate::parser::RecordType::META_ESCAPE as u16,
             // EscapeFunction and ByteCount
@@ -989,6 +1046,41 @@ fn enhanced_metafile_reads_its_part() {
             case.desc,
         );
     }
+}
+
+#[test]
+fn enhanced_metafile_keeps_its_fields() {
+    let mut payload = enhanced_metafile_fixed_fields(4, 0, 4);
+    payload[12..14].copy_from_slice(&0x1234_u16.to_le_bytes());
+    payload[18..22].copy_from_slice(&0x5678_9ABC_u32.to_le_bytes());
+    payload.extend_from_slice(&[1, 2, 3, 4]);
+    let data = build_escape_record(
+        MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE,
+        38,
+        &payload,
+    );
+
+    let META_ESCAPE::META_ESCAPE_ENHANCED_METAFILE {
+        record_function,
+        byte_count,
+        comment_identifier,
+        comment_type,
+        checksum,
+        flags,
+        comment_record_count,
+        ..
+    } = parse_escape_record(&data).unwrap()
+    else {
+        panic!("unexpected variant");
+    };
+
+    assert_eq!(record_function, 0x0626);
+    assert_eq!(byte_count, 38);
+    assert_eq!(comment_identifier, 0x4346_4D57);
+    assert_eq!(comment_type, 1);
+    assert_eq!(checksum, 0x1234);
+    assert_eq!(flags, 0);
+    assert_eq!(comment_record_count, 0x5678_9ABC);
 }
 
 /// Windows does not check `Version`.

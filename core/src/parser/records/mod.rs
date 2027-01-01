@@ -466,4 +466,131 @@ mod tests {
 
         Ok(())
     }
+
+    /// Each length ends in another field. The bitmaps are cut off at their
+    /// start and behind it. RecordSize does not count the missing bytes,
+    /// because skipping them would fail as well.
+    #[test]
+    fn truncated_records_are_rejected() {
+        type Parse = fn(
+            &mut &[u8],
+            RecordSize,
+            u16,
+        ) -> Result<(), crate::parser::ParseError>;
+
+        const SRCCOPY: &[u8] = &[0x20, 0x00, 0xCC, 0x00];
+
+        let cases: [(crate::parser::RecordType, Parse, &[u8], &[usize]); 6] = [
+            (
+                crate::parser::RecordType::META_SETPIXEL,
+                |buf, size, function| {
+                    crate::parser::META_SETPIXEL::parse(buf, size, function)
+                        .map(drop)
+                },
+                &[],
+                &[3, 5, 7],
+            ),
+            (
+                crate::parser::RecordType::META_EXTFLOODFILL,
+                |buf, size, function| {
+                    crate::parser::META_EXTFLOODFILL::parse(buf, size, function)
+                        .map(drop)
+                },
+                &[],
+                &[1, 5, 7, 9],
+            ),
+            // NumberOfPoints, x and y of 2 points
+            (
+                crate::parser::RecordType::META_POLYGON,
+                |buf, size, function| {
+                    crate::parser::META_POLYGON::parse(buf, size, function)
+                        .map(drop)
+                },
+                &[2, 0],
+                &[1, 3, 7],
+            ),
+            // The byte that pads a string of one byte is missing.
+            (
+                crate::parser::RecordType::META_EXTTEXTOUT,
+                |buf, size, function| {
+                    crate::parser::META_EXTTEXTOUT::parse(buf, size, function)
+                        .map(drop)
+                },
+                &[0, 0, 0, 0, 1],
+                &[9],
+            ),
+            (
+                crate::parser::RecordType::META_STRETCHBLT,
+                |buf, size, function| {
+                    crate::parser::META_STRETCHBLT::parse(buf, size, function)
+                        .map(drop)
+                },
+                SRCCOPY,
+                &[3, 20, 25],
+            ),
+            (
+                crate::parser::RecordType::META_DIBSTRETCHBLT,
+                |buf, size, function| {
+                    crate::parser::META_DIBSTRETCHBLT::parse(
+                        buf, size, function,
+                    )
+                    .map(drop)
+                },
+                SRCCOPY,
+                &[3, 20, 21],
+            ),
+        ];
+
+        for (record_type, parse, start, lengths) in cases {
+            let payload = [start, &[0; 30]].concat();
+
+            for length in lengths {
+                let data = test_helpers::build_record(
+                    RecordSize::HEADER_WORDS + *length as u32 / 2,
+                    record_type as u16,
+                    &payload[..*length],
+                );
+                let (rs, rf, mut reader) =
+                    test_helpers::parse_record_header(&data);
+                let err = parse(&mut reader, rs, rf).unwrap_err();
+
+                assert!(
+                    matches!(
+                        err,
+                        crate::parser::ParseError::FailedReadBuffer { .. }
+                    ),
+                    "{record_type:?} with {length} bytes: {err:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn undefined_raster_operations_are_rejected() {
+        let data = test_helpers::build_record(100, 0, &[0; 40]);
+        let (rs, _, reader) = test_helpers::parse_record_header(&data);
+
+        for err in [
+            crate::parser::META_STRETCHBLT::parse(
+                &mut &*reader,
+                rs,
+                crate::parser::RecordType::META_STRETCHBLT as u16,
+            )
+            .unwrap_err(),
+            crate::parser::META_DIBSTRETCHBLT::parse(
+                &mut &*reader,
+                rs,
+                crate::parser::RecordType::META_DIBSTRETCHBLT as u16,
+            )
+            .unwrap_err(),
+        ] {
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::UnexpectedEnumValue { .. }
+                ),
+                "{err:?}",
+            );
+        }
+    }
 }

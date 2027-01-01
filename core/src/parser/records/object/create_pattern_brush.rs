@@ -99,9 +99,7 @@ impl META_CREATEPATTERNBRUSH {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::records::test_helpers::{
-        build_record, parse_record_header,
-    };
+    use crate::parser::records::test_helpers::parse_record_header;
 
     /// 2x1 pixels with 8 bits each, followed by a word that is not used.
     fn payload() -> crate::imports::Vec<u8> {
@@ -119,7 +117,7 @@ mod tests {
 
     #[test]
     fn parse_skips_unused_bytes() {
-        let data = build_record(
+        let data = crate::parser::records::test_helpers::build_record(
             3 + 18,
             crate::parser::RecordType::META_CREATEPATTERNBRUSH as u16,
             &payload(),
@@ -138,9 +136,10 @@ mod tests {
     fn parse_truncated() {
         let payload = payload();
 
-        // Ends in the bytes that are skipped, in Reserved and in Pattern.
-        for len in [12, 20, 33] {
-            let data = build_record(
+        // Ends in the fields of the Bitmap16, in the bytes that are skipped, in
+        // Reserved and in Pattern.
+        for len in [8, 12, 20, 33] {
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + 18,
                 crate::parser::RecordType::META_CREATEPATTERNBRUSH as u16,
                 &payload[..len],

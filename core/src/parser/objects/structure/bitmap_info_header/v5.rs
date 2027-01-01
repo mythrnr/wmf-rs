@@ -252,22 +252,22 @@ impl BitmapInfoHeaderV5 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::GamutMappingIntent;
 
     /// Programs that do not use color management write 0.
     #[test]
     fn unknown_intents_fall_back_to_a_default() {
+        // Without HeaderSize, which has been read before
+        let mut data = [0_u8; 120];
+        data[..4].copy_from_slice(&2_i32.to_le_bytes()); // Width
+        data[4..8].copy_from_slice(&1_i32.to_le_bytes()); // Height
+        data[8..10].copy_from_slice(&1_u16.to_le_bytes()); // Planes
+        data[10..12].copy_from_slice(&24_u16.to_le_bytes()); // BitCount
+
         for (intent, expected) in [
-            (0_u32, GamutMappingIntent::LCS_GM_IMAGES),
-            (8, GamutMappingIntent::LCS_GM_ABS_COLORIMETRIC),
-            (0xFFFF_FFFF, GamutMappingIntent::LCS_GM_IMAGES),
+            (0_u32, crate::parser::GamutMappingIntent::LCS_GM_IMAGES),
+            (8, crate::parser::GamutMappingIntent::LCS_GM_ABS_COLORIMETRIC),
+            (0xFFFF_FFFF, crate::parser::GamutMappingIntent::LCS_GM_IMAGES),
         ] {
-            // Without HeaderSize, which has been read before
-            let mut data = [0_u8; 120];
-            data[..4].copy_from_slice(&2_i32.to_le_bytes()); // Width
-            data[4..8].copy_from_slice(&1_i32.to_le_bytes()); // Height
-            data[8..10].copy_from_slice(&1_u16.to_le_bytes()); // Planes
-            data[10..12].copy_from_slice(&24_u16.to_le_bytes()); // BitCount
             data[104..108].copy_from_slice(&intent.to_le_bytes());
 
             let (header, consumed) =

@@ -74,7 +74,10 @@ const META_RESTOREDC: u16 = 0x0127;
 const META_SAVEDC: u16 = 0x001E;
 const META_SELECTOBJECT: u16 = 0x012D;
 const META_SELECTPALETTE: u16 = 0x0234;
+const META_SETLAYOUT: u16 = 0x0149;
 const META_SETPALENTRIES: u16 = 0x0037;
+const META_SETROP2: u16 = 0x0104;
+const META_SETSTRETCHBLTMODE: u16 = 0x0107;
 const META_SETWINDOWEXT: u16 = 0x020C;
 /// MS-WMF defines no record with this low-order byte.
 const UNKNOWN: u16 = 0x0099;
@@ -262,6 +265,14 @@ fn convert_to_svg_rejects_broken_input() {
             desc: "Truncated metafile header",
             data: wmf_header()[..8].to_vec(),
         },
+        TestCase {
+            desc: "Undefined MetafileType",
+            data: {
+                let mut data = wmf_binary(&[record(META_EOF, &[])]);
+                data[0] = 3;
+                data
+            },
+        },
         TestCase { desc: "Header without any record", data: wmf_binary(&[]) },
         TestCase {
             desc: "Record size smaller than the record header",
@@ -336,6 +347,71 @@ fn convert_drives_custom_player() {
         .expect("conversion failed");
 
     assert_eq!(output, b"custom output");
+}
+
+/// Outputs the layout, the draw mode and the stretch mode. An SVG does not
+/// depend on them.
+#[derive(Default)]
+struct StatePlayer(Vec<String>);
+
+impl wmf_core::converter::Player for StatePlayer {
+    fn generate(self) -> Result<Vec<u8>, wmf_core::converter::PlayError> {
+        Ok(self.0.join(" ").into_bytes())
+    }
+
+    fn header(
+        self,
+        _record_number: usize,
+        _header: wmf_core::parser::MetafileHeader,
+    ) -> Result<Self, wmf_core::converter::PlayError> {
+        Ok(self)
+    }
+
+    fn set_layout(
+        mut self,
+        record_number: usize,
+        record: wmf_core::parser::META_SETLAYOUT,
+    ) -> Result<Self, wmf_core::converter::PlayError> {
+        self.0.push(format!("{record_number}: {:?}", record.layout));
+        Ok(self)
+    }
+
+    fn set_raster_operation(
+        mut self,
+        record_number: usize,
+        record: wmf_core::parser::META_SETROP2,
+    ) -> Result<Self, wmf_core::converter::PlayError> {
+        self.0.push(format!("{record_number}: {:?}", record.draw_mode));
+        Ok(self)
+    }
+
+    fn set_stretch_blt_mode(
+        mut self,
+        record_number: usize,
+        record: wmf_core::parser::META_SETSTRETCHBLTMODE,
+    ) -> Result<Self, wmf_core::converter::PlayError> {
+        self.0.push(format!("{record_number}: {:?}", record.stretch_mode));
+        Ok(self)
+    }
+}
+
+#[test]
+fn state_records_reach_the_player() {
+    let data = wmf_binary(&[
+        record(META_SETLAYOUT, &[1, 0]),
+        record(META_SETROP2, &[2, 0]),
+        record(META_SETSTRETCHBLTMODE, &[3, 0]),
+        record(META_EOF, &[]),
+    ]);
+
+    let output =
+        wmf_core::converter::convert(data.as_slice(), StatePlayer::default())
+            .expect("conversion failed");
+
+    assert_eq!(
+        String::from_utf8(output).unwrap(),
+        "1: LAYOUT_RTL 2: R2_NOTMERGEPEN 3: COLORONCOLOR",
+    );
 }
 
 /// An `SVGPlayer` shares palettes that can change. A `RefCell` would restrict
