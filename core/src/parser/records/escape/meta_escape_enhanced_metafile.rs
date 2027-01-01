@@ -9,6 +9,7 @@ impl crate::parser::META_ESCAPE {
         /// The size of the fields from CommentIdentifier to
         /// EnhancedMetafileDataSize, which ByteCount includes.
         const FIXED_FIELDS_SIZE: u32 = 34;
+        const MAX_CURRENT_RECORD_SIZE: u32 = 8192;
 
         let byte_count: u16 = read_field(buf, &mut record_size)?;
         let comment_identifier: u32 = read_field(buf, &mut record_size)?;
@@ -22,20 +23,6 @@ impl crate::parser::META_ESCAPE {
         let enhanced_metafile_data_size: u32 =
             read_field(buf, &mut record_size)?;
 
-        crate::parser::ParseError::expect_le(
-            "enhanced_metafile_data_size",
-            enhanced_metafile_data_size,
-            u32::MAX - FIXED_FIELDS_SIZE,
-        )?;
-
-        // byte_count is u16 but the spec defines it relative to a u32
-        // sum; widen for the comparison so width_bits stays 32 and the
-        // hex display matches the width of the expected value.
-        crate::parser::ParseError::expect_eq(
-            "byte_count",
-            u32::from(byte_count),
-            FIXED_FIELDS_SIZE + enhanced_metafile_data_size,
-        )?;
         crate::parser::ParseError::expect_eq(
             "comment_identifier",
             comment_identifier,
@@ -46,22 +33,25 @@ impl crate::parser::META_ESCAPE {
             comment_type,
             0x0000_0001_u32,
         )?;
-        crate::parser::ParseError::expect_eq(
-            "version",
-            version,
-            0x0001_0000_u32,
-        )?;
         crate::parser::ParseError::expect_eq("flags", flags, 0x0000_0000_u32)?;
         crate::parser::ParseError::expect_le(
             "current_record_size",
             current_record_size,
-            8192_u32,
+            MAX_CURRENT_RECORD_SIZE,
+        )?;
+        // MS-WMF defines ByteCount with the size of the whole EMF. Files with
+        // a divided EMF can have the size of the part in the record instead,
+        // which is never larger, so this accepts both.
+        crate::parser::ParseError::expect_le(
+            "34 + current_record_size (vs byte_count)",
+            FIXED_FIELDS_SIZE + current_record_size,
+            u32::from(byte_count),
         )?;
 
         let enhanced_metafile_data = read_bytes_field(
             buf,
             &mut record_size,
-            enhanced_metafile_data_size as usize,
+            current_record_size as usize,
         )?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;

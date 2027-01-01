@@ -232,7 +232,7 @@ pub enum META_ESCAPE {
         version: u32,
         /// Points (24 bytes): An array of three PointL Objects that define the
         /// output parallelogram in 28.4 FIX device coordinates.
-        points: crate::parser::PointL,
+        points: [crate::parser::PointL; 3],
         /// Data (variable): The PostScript data.
         data: crate::imports::Vec<u8>,
     },
@@ -318,6 +318,9 @@ pub enum META_ESCAPE {
         /// ColorTableBuffer (variable): A buffer containing the color table
         /// that is obtained from the printer driver, which is not required to
         /// be contiguous with the static part of the record.
+        ///
+        /// In the record, undefined bytes can precede the color table. They
+        /// are not part of this value.
         color_table_buffer: crate::imports::Vec<u8>,
     },
     /// The GETDEVICEUNITS Record gets the current device units.
@@ -434,7 +437,14 @@ pub enum META_ESCAPE {
         /// Feature (4 bytes): A 32-bit signed integer that identifies the
         /// feature setting being queried. Possible values are defined in the
         /// PostScriptFeatureSetting Enumeration.
-        feature: crate::parser::PostScriptFeatureSetting,
+        ///
+        /// Drivers can use a range of values for features of their own, of
+        /// which the enumeration only names the first and the last one.
+        /// [`PostScriptFeatureSetting::from_repr`][from_repr] returns
+        /// [`None`] for every value without a name.
+        ///
+        /// [from_repr]: crate::parser::PostScriptFeatureSetting::from_repr
+        feature: i32,
     },
     /// The METAFILE_DRIVER Record queries the printer driver about its support
     /// for metafiles on the output device.
@@ -465,6 +475,10 @@ pub enum META_ESCAPE {
         /// ByteCount (2 bytes): A 16-bit unsigned integer that specifies the
         /// size, in bytes, of the record data that follows. This value MUST be
         /// 34 plus the value of the EnhancedMetafileDataSize field.
+        ///
+        /// Files with an EMF that is divided into several records can have 34
+        /// plus the value of the CurrentRecordSize field instead, which is
+        /// accepted as well.
         byte_count: u16,
         /// CommentIdentifier (4 bytes): A 32-bit unsigned integer that defines
         /// this record as a WMF Comment record. This value MUST be 0x43464D57.

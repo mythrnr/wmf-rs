@@ -16,8 +16,6 @@ impl crate::parser::META_ESCAPE {
 
         crate::parser::ParseError::expect_eq("byte_count", byte_count, 0x0004)?;
 
-        crate::parser::ParseError::expect_eq("reserved1", reserved1, 0x0000)?;
-
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 
         Ok(Self::CLIP_TO_PATH {
