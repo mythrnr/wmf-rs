@@ -2410,6 +2410,31 @@ fn source_rectangles_follow_the_order_of_the_rows() {
     }
 }
 
+/// The lower edge of the source rectangle does not fit into an `i32`.
+#[test]
+fn source_rectangles_below_the_tallest_bitmap_are_not_cut_out() {
+    // The compression is BI_RLE8, because an uncompressed bitmap has to
+    // contain all of its rows.
+    let mut dib = 40_u32.to_le_bytes().to_vec(); // BitmapInfoHeader
+    dib.extend(4_i32.to_le_bytes());
+    dib.extend(i32::MAX.to_le_bytes());
+    dib.extend(words(&[1, 8])); // Planes, BitCount
+    dib.extend([1_u32, 4, 0, 0, 1, 0].iter().flat_map(|v| v.to_le_bytes()));
+    dib.extend([0; 4]); // Colors
+    dib.extend([0; 4]); // aData
+
+    let record = raster(
+        RecordType::META_STRETCHDIB,
+        TernaryRasterOperation::SRCCOPY,
+        // ColorUsage, SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth,
+        // yDst, xDst
+        &[0, -2, 2, 0, 1, -10, 20, 50, 50],
+        &dib,
+    );
+
+    assert_eq!(drawn_part(record), None);
+}
+
 /// The bitmaps have 2x1 pixels and are drawn to 20x10 logical units.
 #[test]
 fn bitmaps_follow_the_mapping() {
