@@ -150,6 +150,19 @@ fn records_do_not_flood_the_log() {
         ),
         skipped("META_EXTFLOODFILL", RecordType::META_EXTFLOODFILL, &[0; 5]),
         skipped("META_FLOODFILL", RecordType::META_FLOODFILL, &[0; 4]),
+        TestCase {
+            desc: "META_FRAMEREGION without a size",
+            records: [
+                super::create_region(1),
+                super::create_brush(super::RED),
+                record(RecordType::META_FRAMEREGION, &[0, 1, 0, 0]),
+                super::delete(0),
+                super::delete(1),
+            ]
+            .concat(),
+            number_of_objects: 2,
+            expected_events: 1,
+        },
         skipped("META_INVERTREGION", RecordType::META_INVERTREGION, &[0]),
         skipped(
             "META_PATBLT without a size",
