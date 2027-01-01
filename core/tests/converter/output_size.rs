@@ -227,12 +227,27 @@ fn repeated_region_outlines_are_limited() {
     }
 }
 
+#[test]
+fn deleted_palettes_are_freed() {
+    let peak = |count| {
+        let records = [super::create_palette(&[super::BLACK; 100]), delete(0)];
+        let (_, heap) = convert(1, &vec![records; count].concat());
+
+        heap.peak
+    };
+    let one = peak(1);
+    let many = peak(1000);
+
+    assert!(many <= 2 * one, "held {many} bytes, but {one} for one palette");
+}
+
 /// While converting, no more is held than a small multiple of what the file
 /// contains and what is written for it.
 #[test]
 fn memory_use_follows_the_size_of_input_and_output() {
     struct TestCase {
         desc: &'static str,
+        number_of_objects: u16,
         records: Vec<Vec<u8>>,
     }
 
@@ -254,13 +269,23 @@ fn memory_use_follows_the_size_of_input_and_output() {
     let cases = [
         TestCase {
             desc: "Characters that are positioned one by one",
+            number_of_objects: 0,
             records: vec![spaced_text(1000); 200],
         },
-        TestCase { desc: "Bitmap with 1 bit per pixel", records: vec![bitmap] },
+        TestCase {
+            desc: "Bitmap with 1 bit per pixel",
+            number_of_objects: 0,
+            records: vec![bitmap],
+        },
+        TestCase {
+            desc: "Palettes that do not fit into the object table",
+            number_of_objects: 0,
+            records: vec![super::create_palette(&[]); 1025],
+        },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let (svg, heap) = convert(0, &case.records);
+        let (svg, heap) = convert(case.number_of_objects, &case.records);
         let input: usize = case.records.iter().map(Vec::len).sum();
         let limit = 4 * (input + svg.len());
 

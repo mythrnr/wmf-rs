@@ -70,6 +70,42 @@ fn draw_with_bitmap16_brush() -> Vec<u8> {
     .concat()
 }
 
+/// A bitmap of one pixel with 1 bit, whose colors come from a palette.
+fn dib_with_palette_indices() -> Vec<u8> {
+    let mut dib = 12_u32.to_le_bytes().to_vec(); // BitmapCoreHeader
+    // Width, Height, Planes, BitCount
+    dib.extend([1_u16, 1, 1, 1].into_iter().flat_map(u16::to_le_bytes));
+    dib.extend([0; 4]); // Two palette indexes
+    dib.extend([0; 4]);
+    dib
+}
+
+fn set_dib_with_palette_indices() -> Vec<u8> {
+    let mut params = vec![1, 0]; // DIB_PAL_COLORS
+    params.extend([0; 16]); // ScanCount to xDest
+    params.extend(dib_with_palette_indices());
+
+    record_from_bytes(RecordType::META_SETDIBTODEV as u16, &params)
+}
+
+/// Like `draw_with_bitmap16_brush`, but with palette indexes.
+fn draw_with_palette_brush() -> Vec<u8> {
+    let mut params = vec![6, 0, 1, 0]; // BS_DIBPATTERNPT, DIB_PAL_COLORS
+    params.extend(dib_with_palette_indices());
+
+    [
+        record_from_bytes(
+            RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+            &params,
+        ),
+        super::select(0),
+        super::draw(),
+        super::draw(),
+        super::delete(0),
+    ]
+    .concat()
+}
+
 #[test]
 fn records_do_not_flood_the_log() {
     struct TestCase {
@@ -145,6 +181,42 @@ fn records_do_not_flood_the_log() {
         TestCase {
             desc: "Pattern brush with a bitmap of a depth that is not drawn",
             records: draw_with_bitmap16_brush(),
+            number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap with palette indexes without a palette",
+            records: set_dib_with_palette_indices(),
+            number_of_objects: 0,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Bitmap with palette indexes",
+            records: [
+                super::create_palette(&[super::WHITE]),
+                super::select_palette(0),
+                set_dib_with_palette_indices(),
+                super::delete(0),
+            ]
+            .concat(),
+            number_of_objects: 1,
+            expected_events: 0,
+        },
+        TestCase {
+            desc: "Bitmap with palette indexes of an entry without a color",
+            records: [
+                super::create_palette(&[[0, 0, 7, 0x02]]), // PC_EXPLICIT
+                super::select_palette(0),
+                set_dib_with_palette_indices(),
+                super::delete(0),
+            ]
+            .concat(),
+            number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
+            desc: "Pattern brush with palette indexes without a palette",
+            records: draw_with_palette_brush(),
             number_of_objects: 1,
             expected_events: 1,
         },

@@ -1,8 +1,14 @@
+const META_CHORD: u16 = 0x0830;
 const META_DIBBITBLT: u16 = 0x0940;
+const META_ELLIPSE: u16 = 0x0418;
 const META_FILLREGION: u16 = 0x0228;
 const META_FRAMEREGION: u16 = 0x0429;
 const META_PAINTREGION: u16 = 0x012B;
 const META_PATBLT: u16 = 0x061D;
+const META_PIE: u16 = 0x081A;
+const META_POLYGON: u16 = 0x0324;
+const META_POLYPOLYGON: u16 = 0x0538;
+const META_ROUNDRECT: u16 = 0x061C;
 
 const PATCOPY: u32 = 0x00F0_0021;
 
@@ -31,7 +37,8 @@ fn pattern_image<'a>(svg: &'a str, fill: &str) -> &'a str {
     rest.split('"').next().unwrap()
 }
 
-/// However often a brush is used, its bitmap is written once.
+/// However often a brush is used with the same colors, its bitmap is written
+/// once.
 #[test]
 fn pattern_is_defined_once_per_brush() {
     struct TestCase {
@@ -111,6 +118,33 @@ fn pattern_is_defined_once_per_brush() {
             "case {i}: {}: allocated {per_repetition} bytes per repetition",
             case.desc,
         );
+    }
+}
+
+/// The size of the document is checked when an element is added. Without one,
+/// patterns could pile up beyond the limit, because every change of the palette
+/// can lead to another pattern.
+#[test]
+fn pattern_is_not_defined_for_skipped_shapes() {
+    for (desc, record) in [
+        ("CHORD", super::record(META_CHORD, &[0; 8])),
+        ("ELLIPSE", super::record(META_ELLIPSE, &[0; 4])),
+        ("PATBLT", raster_operation(META_PATBLT, &[0; 4])),
+        ("PIE", super::record(META_PIE, &[0; 8])),
+        ("POLYGON", super::record(META_POLYGON, &[0])),
+        ("POLYPOLYGON", super::record(META_POLYPOLYGON, &[1, 0])),
+        ("ROUNDRECT", super::record(META_ROUNDRECT, &[0; 6])),
+    ] {
+        let data = super::wmf(1, &[
+            super::create_pattern_brush(1, 0),
+            super::select(0),
+            record,
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(!svg.contains("<pattern"), "{desc}: {svg}");
     }
 }
 

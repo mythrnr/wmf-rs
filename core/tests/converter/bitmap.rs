@@ -1,3 +1,5 @@
+use super::{BLACK, create_palette, select, select_palette};
+
 const BI_BITFIELDS: u32 = 3;
 const BMP_FILE_HEADER_SIZE: usize = 14;
 const INFO_HEADER_SIZE: usize = 40;
@@ -18,13 +20,19 @@ const META_DIBBITBLT: u16 = 0x0940;
 
 const META_DIBSTRETCHBLT: u16 = 0x0B41;
 
+const META_FILLREGION: u16 = 0x0228;
+
 const META_SETDIBTODEV: u16 = 0x0D33;
+
+const META_STRETCHDIB: u16 = 0x0F43;
+
+const PATCOPY: u32 = 0x00F0_0021;
 
 const SRCCOPY: u32 = 0x00CC_0020;
 
-const BLACK: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-
 const BLUE: [u8; 4] = [0xFF, 0x00, 0x00, 0x00];
+
+const GREEN: [u8; 4] = [0x00, 0xFF, 0x00, 0x00];
 
 const RED: [u8; 4] = [0x00, 0x00, 0xFF, 0x00];
 
@@ -83,8 +91,17 @@ impl Dib {
     }
 }
 
-/// A metafile that draws `dib` with a single META_SETDIBTODEV record.
-fn wmf_with_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
+fn create_dib_brush(color_usage: u16, dib: &[u8]) -> Vec<u8> {
+    const BS_DIBPATTERNPT: u16 = 6;
+
+    let params =
+        [&BS_DIBPATTERNPT.to_le_bytes()[..], &color_usage.to_le_bytes(), dib]
+            .concat();
+
+    super::record_from_bytes(super::META_DIBCREATEPATTERNBRUSH, &params)
+}
+
+fn set_dib_to_dev(color_usage: u16, dib: &[u8]) -> Vec<u8> {
     let mut params = color_usage.to_le_bytes().to_vec();
     // ScanCount, StartScan, yDib, xDib, Height, Width, yDest, xDest
     for value in [1_u16, 0, 0, 0, 10, 10, 0, 0] {
@@ -92,22 +109,76 @@ fn wmf_with_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
     }
     params.extend(dib);
 
-    super::wmf(0, &[super::record_from_bytes(META_SETDIBTODEV, &params)])
+    super::record_from_bytes(META_SETDIBTODEV, &params)
+}
+
+fn stretch_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
+    let mut params = SRCCOPY.to_le_bytes().to_vec();
+    params.extend(color_usage.to_le_bytes());
+    // SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth, yDst, xDst
+    for value in [1_u16, 2, 0, 0, 10, 10, 0, 0] {
+        params.extend(value.to_le_bytes());
+    }
+    params.extend(dib);
+
+    super::record_from_bytes(META_STRETCHDIB, &params)
+}
+
+/// A metafile that draws `dib` with a single META_SETDIBTODEV record.
+fn wmf_with_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
+    super::wmf(0, &[set_dib_to_dev(color_usage, dib)])
 }
 
 /// Returns the content of the only image in the document.
 fn embedded_bmp(svg: &[u8]) -> Vec<u8> {
+    let mut images = embedded_images(svg);
+    let bmp = images.pop().expect("the document has no image");
+    assert!(images.is_empty(), "the document has several images");
+    bmp
+}
+
+/// Returns the content of every image in the document.
+fn embedded_images(svg: &[u8]) -> Vec<Vec<u8>> {
     use base64::Engine;
 
-    let svg = core::str::from_utf8(svg).expect("SVG output is not UTF-8");
-    let (_, rest) = svg
-        .split_once("data:image/bmp;base64,")
-        .expect("the document has no image");
-    let (encoded, _) = rest.split_once('"').expect("unterminated attribute");
+    core::str::from_utf8(svg)
+        .expect("SVG output is not UTF-8")
+        .split("data:image/bmp;base64,")
+        .skip(1)
+        .map(|rest| {
+            let (encoded, _) =
+                rest.split_once('"').expect("unterminated attribute");
 
-    base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .expect("invalid base64")
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .expect("invalid base64")
+        })
+        .collect()
+}
+
+/// A bitmap of 2x1 pixels with the first two colors of the selected palette.
+fn dib_with_palette_indices() -> Vec<u8> {
+    let mut dib = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 1,
+        compression: BI_RGB,
+        image_size: 0,
+        color_used: 0,
+        colors: vec![],
+        data: vec![],
+    }
+    .header();
+    dib.extend([0, 0, 1, 0]); // Palette indexes 0 and 1
+    dib.extend([0b0100_0000, 0, 0, 0]);
+    dib
+}
+
+/// Returns the color table of a BMP with a 40-byte header and 1 bit per pixel.
+fn color_table(bmp: &[u8]) -> [[u8; 4]; 2] {
+    let table = &bmp[BMP_FILE_HEADER_SIZE + INFO_HEADER_SIZE..][..8];
+
+    [table[..4].try_into().unwrap(), table[4..].try_into().unwrap()]
 }
 
 #[test]
@@ -775,5 +846,440 @@ fn dib_header_does_not_control_resource_use() {
             heap.peak,
             wmf.len(),
         );
+    }
+}
+
+/// Pixels of up to 8 bits get their colors from the palette, whatever draws the
+/// bitmap.
+#[test]
+fn palette_indices_become_colors() {
+    struct TestCase {
+        desc: &'static str,
+        color_usage: u16,
+        /// The color table in the WMF file.
+        indices: Vec<u16>,
+        /// The bitmap with the color table that is expected.
+        dib: Dib,
+    }
+
+    const PALETTE: [[u8; 4]; 4] = [super::WHITE, RED, GREEN, BLUE];
+
+    let bits_1 = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 1,
+        compression: BI_RGB,
+        image_size: 0,
+        color_used: 0,
+        colors: vec![],
+        data: vec![0b0100_0000, 0, 0, 0],
+    };
+    let bits_4 =
+        Dib { bit_count: 4, data: vec![0x12, 0, 0, 0], ..bits_1.clone() };
+    let bits_8 = Dib { bit_count: 8, data: vec![1, 2, 0, 0], ..bits_1.clone() };
+    let padded = |count| {
+        let mut colors = PALETTE.to_vec();
+        colors.resize(count, BLACK);
+        colors
+    };
+
+    let cases = [
+        TestCase {
+            desc: "DIB_PAL_COLORS, 1 bit",
+            color_usage: DIB_PAL_COLORS,
+            indices: vec![3, 1],
+            dib: Dib { colors: vec![BLUE, RED], ..bits_1.clone() },
+        },
+        TestCase {
+            desc: "DIB_PAL_COLORS, 4 bits",
+            color_usage: DIB_PAL_COLORS,
+            indices: vec![1, 1, 3],
+            dib: Dib {
+                color_used: 3,
+                colors: vec![RED, RED, BLUE],
+                ..bits_4.clone()
+            },
+        },
+        TestCase {
+            desc: "DIB_PAL_COLORS, 8 bits",
+            color_usage: DIB_PAL_COLORS,
+            indices: vec![0, 2, 0x0100],
+            dib: Dib {
+                color_used: 3,
+                colors: vec![super::WHITE, GREEN, BLACK],
+                ..bits_8.clone()
+            },
+        },
+        TestCase {
+            desc: "DIB_PAL_COLORS, RLE8",
+            color_usage: DIB_PAL_COLORS,
+            indices: vec![2, 3],
+            dib: Dib {
+                compression: BI_RLE8,
+                image_size: 6,
+                color_used: 2,
+                colors: vec![GREEN, BLUE],
+                data: vec![1, 0, 1, 1, 0, 1],
+                ..bits_8.clone()
+            },
+        },
+        TestCase {
+            desc: "DIB_PAL_INDICES, 1 bit",
+            color_usage: DIB_PAL_INDICES,
+            indices: vec![],
+            dib: Dib { colors: PALETTE[..2].to_vec(), ..bits_1.clone() },
+        },
+        TestCase {
+            desc: "DIB_PAL_INDICES, 4 bits",
+            color_usage: DIB_PAL_INDICES,
+            indices: vec![],
+            dib: Dib { colors: padded(16), ..bits_4.clone() },
+        },
+        TestCase {
+            desc: "DIB_PAL_INDICES, 4 bits with ColorUsed",
+            color_usage: DIB_PAL_INDICES,
+            indices: vec![],
+            dib: Dib { color_used: 3, colors: PALETTE[..3].to_vec(), ..bits_4 },
+        },
+        TestCase {
+            desc: "DIB_PAL_INDICES, 8 bits",
+            color_usage: DIB_PAL_INDICES,
+            indices: vec![],
+            dib: Dib { colors: padded(256), ..bits_8 },
+        },
+        TestCase {
+            desc: "DIB_PAL_INDICES, 24 bits",
+            color_usage: DIB_PAL_INDICES,
+            indices: vec![],
+            dib: Dib {
+                bit_count: 24,
+                data: vec![1, 2, 3, 4, 5, 6, 0, 0],
+                ..bits_1
+            },
+        },
+    ];
+
+    let mut pattern_copy = PATCOPY.to_le_bytes().to_vec();
+    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
+    pattern_copy.extend(
+        [0_u16, 0, 0, 10, 10, 0, 0].into_iter().flat_map(u16::to_le_bytes),
+    );
+    let pattern_copy = super::record_from_bytes(META_DIBBITBLT, &pattern_copy);
+    let setup = [create_palette(&PALETTE), select_palette(0)];
+
+    for (i, case) in cases.iter().enumerate() {
+        let mut dib = case.dib.header();
+        dib.extend(case.indices.iter().flat_map(|index| index.to_le_bytes()));
+        dib.extend(&case.dib.data);
+
+        // The brush gets slot 1, behind the palette.
+        let brush = create_dib_brush(case.color_usage, &dib);
+        let expected = case.dib.to_bmp();
+
+        for (name, records) in [
+            ("SETDIBTODEV", vec![set_dib_to_dev(case.color_usage, &dib)]),
+            ("STRETCHDIB", vec![stretch_dib(case.color_usage, &dib)]),
+            ("Selected brush", vec![brush.clone(), select(1), super::draw()]),
+            ("Raster operation with a brush", vec![
+                brush.clone(),
+                select(1),
+                pattern_copy.clone(),
+            ]),
+            ("FILLREGION", vec![
+                brush,
+                super::create_region(1),
+                super::record(META_FILLREGION, &[2, 1]),
+            ]),
+        ] {
+            let desc = format!("case {i}: {}: {name}", case.desc);
+            let wmf = super::wmf(3, &[&setup[..], &records].concat());
+            let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+                .unwrap_or_else(|err| {
+                    panic!("{desc}: conversion failed: {err}")
+                });
+
+            assert_eq!(embedded_bmp(&svg), expected, "{desc}");
+        }
+    }
+}
+
+/// The color table of a BitmapCoreHeader has 3 bytes per entry.
+#[test]
+fn palette_indices_become_colors_of_a_core_header() {
+    let mut header = 12_u32.to_le_bytes().to_vec(); // HeaderSize
+    // Width, Height, Planes, BitCount
+    header.extend([2_u16, 1, 1, 1].into_iter().flat_map(u16::to_le_bytes));
+    let data = [0b0100_0000, 0, 0, 0];
+
+    for (color_usage, indices, colors) in [
+        (DIB_PAL_COLORS, &[1, 0, 0, 0][..], [GREEN, RED]),
+        (DIB_PAL_INDICES, &[], [RED, GREEN]),
+    ] {
+        let wmf = super::wmf(1, &[
+            create_palette(&[RED, GREEN]),
+            select_palette(0),
+            set_dib_to_dev(color_usage, &[&header, indices, &data].concat()),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .expect("conversion failed");
+        let expected =
+            [&header, &colors[0][..3], &colors[1][..3], &data].concat();
+
+        assert_eq!(
+            embedded_bmp(&svg)[BMP_FILE_HEADER_SIZE..],
+            expected,
+            "{color_usage}",
+        );
+    }
+}
+
+#[test]
+fn dibs_use_the_selected_palette() {
+    use super::set_palette_entries;
+
+    const PC_EXPLICIT: u8 = 0x02;
+    const PC_NOCOLLAPSE: u8 = 0x04;
+    const PC_RESERVED: u8 = 0x01;
+
+    // The index 0x0907 of a hardware palette in the place of red and green
+    let explicit = [0x00, 0x09, 0x07, PC_EXPLICIT];
+    let with_flag =
+        |[blue, green, red, _]: [u8; 4], flag| [blue, green, red, flag];
+    let first = || create_palette(&[RED, GREEN]);
+    let second = || create_palette(&[BLUE, super::WHITE]);
+
+    for (desc, records, expected) in [
+        ("No palette is selected", vec![first()], [BLACK, BLACK]),
+        ("Too few entries", vec![create_palette(&[RED]), select_palette(0)], [
+            RED, BLACK,
+        ]),
+        (
+            "Another palette is selected",
+            vec![first(), second(), select_palette(0), select_palette(1)],
+            [BLUE, super::WHITE],
+        ),
+        (
+            "SELECTOBJECT does not select palettes",
+            vec![first(), second(), select_palette(0), select(1)],
+            [RED, GREEN],
+        ),
+        (
+            "Changed entry",
+            vec![first(), select_palette(0), set_palette_entries(1, &[BLUE])],
+            [RED, BLUE],
+        ),
+        (
+            "Changed entries that reach beyond the end of the palette",
+            vec![
+                first(),
+                select_palette(0),
+                set_palette_entries(1, &[BLUE, super::WHITE]),
+                set_palette_entries(2, &[super::WHITE]),
+            ],
+            [RED, BLUE],
+        ),
+        (
+            "Changes do not enlarge the palette",
+            vec![
+                create_palette(&[RED]),
+                select_palette(0),
+                set_palette_entries(0, &[BLUE, super::WHITE]),
+            ],
+            [BLUE, BLACK],
+        ),
+        (
+            "Changes right behind the last entry",
+            vec![
+                create_palette(&[RED]),
+                select_palette(0),
+                set_palette_entries(1, &[super::WHITE]),
+            ],
+            [RED, BLACK],
+        ),
+        (
+            "Only the selected palette is changed",
+            vec![
+                first(),
+                second(),
+                select_palette(0),
+                set_palette_entries(0, &[super::WHITE]),
+                select_palette(1),
+            ],
+            [BLUE, super::WHITE],
+        ),
+        (
+            "Changes outlast the selection",
+            vec![
+                first(),
+                second(),
+                select_palette(0),
+                set_palette_entries(0, &[super::WHITE]),
+                select_palette(1),
+                select_palette(0),
+            ],
+            [super::WHITE, GREEN],
+        ),
+        (
+            "Changes without entries",
+            vec![first(), select_palette(0), set_palette_entries(0, &[])],
+            [RED, GREEN],
+        ),
+        (
+            "Entries with a color and a flag",
+            vec![
+                create_palette(&[
+                    with_flag(RED, PC_RESERVED),
+                    with_flag(GREEN, PC_NOCOLLAPSE),
+                ]),
+                select_palette(0),
+            ],
+            [RED, GREEN],
+        ),
+        (
+            "Entry with an index of a hardware palette",
+            vec![create_palette(&[explicit, GREEN]), select_palette(0)],
+            [BLACK, GREEN],
+        ),
+        (
+            "Entry that is changed into an index of a hardware palette",
+            vec![
+                first(),
+                select_palette(0),
+                set_palette_entries(1, &[explicit]),
+            ],
+            [RED, BLACK],
+        ),
+        (
+            "Index of a hardware palette that is changed into a color",
+            vec![
+                create_palette(&[RED, explicit]),
+                select_palette(0),
+                set_palette_entries(1, &[with_flag(BLUE, PC_RESERVED)]),
+            ],
+            [RED, BLUE],
+        ),
+        (
+            "Changes without a selected palette",
+            vec![first(), set_palette_entries(0, &[BLUE]), select_palette(0)],
+            [RED, GREEN],
+        ),
+        (
+            "Deleted palettes stay selected",
+            vec![
+                first(),
+                select_palette(0),
+                super::delete(0),
+                second(),
+                set_palette_entries(1, &[BLUE]),
+            ],
+            [RED, BLUE],
+        ),
+        (
+            "RESTOREDC selects the saved palette",
+            vec![
+                first(),
+                second(),
+                select_palette(0),
+                super::save(),
+                select_palette(1),
+                super::restore(-1),
+            ],
+            [RED, GREEN],
+        ),
+        (
+            "RESTOREDC does not undo changes",
+            vec![
+                first(),
+                select_palette(0),
+                super::save(),
+                set_palette_entries(0, &[BLUE]),
+                super::restore(-1),
+            ],
+            [BLUE, GREEN],
+        ),
+    ] {
+        let mut records = records;
+        records
+            .push(set_dib_to_dev(DIB_PAL_COLORS, &dib_with_palette_indices()));
+        let wmf = super::wmf(2, &records);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
+
+        assert_eq!(color_table(&embedded_bmp(&svg)), expected, "{desc}");
+    }
+}
+
+/// A brush has the colors of the palette that is selected when something is
+/// drawn with it.
+#[test]
+fn pattern_is_defined_once_per_brush_and_colors() {
+    let wmf = super::wmf(3, &[
+        create_palette(&[RED, GREEN]),
+        create_dib_brush(DIB_PAL_COLORS, &dib_with_palette_indices()),
+        create_palette(&[BLUE, super::WHITE]),
+        select(1),
+        super::draw(),
+        select_palette(0),
+        super::draw(),
+        select_palette(2),
+        super::draw(),
+        select_palette(0),
+        super::draw(),
+        super::set_palette_entries(0, &[BLUE, super::WHITE]),
+        super::draw(),
+    ]);
+    let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+        .expect("conversion failed");
+    let tables: Vec<_> =
+        embedded_images(&svg).iter().map(|bmp| color_table(bmp)).collect();
+    let fills = super::rect_attributes(&svg, "fill");
+
+    assert_eq!(tables, [[BLACK, BLACK], [RED, GREEN], [BLUE, super::WHITE]]);
+    assert_eq!(fills.len(), 5);
+    assert_eq!(fills[1], fills[3]);
+    assert_eq!(fills[2], fills[4]);
+}
+
+/// `Bitmap::from` does not know the palette.
+#[test]
+fn palette_indices_without_a_palette_are_black() {
+    use wmf_core::parser::{
+        BitmapBuffer, BitmapInfoHeader, BitmapInfoHeaderInfo, Colors,
+    };
+
+    let expected = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 1,
+        compression: BI_RGB,
+        image_size: 0,
+        color_used: 0,
+        colors: vec![BLACK, BLACK],
+        data: vec![0b0100_0000, 0, 0, 0],
+    };
+    let expected_bmp = expected.to_bmp();
+
+    for colors in [Colors::Null, Colors::PaletteIndices(vec![1, 0])] {
+        let desc = format!("{colors:?}");
+        let dib = wmf_core::parser::DeviceIndependentBitmap {
+            dib_header_info: BitmapInfoHeader::Info(BitmapInfoHeaderInfo {
+                header_size: 40,
+                width: expected.width,
+                height: expected.height,
+                planes: 1,
+                bit_count: wmf_core::parser::BitCount::BI_BITCOUNT_1,
+                compression: wmf_core::parser::Compression::BI_RGB,
+                image_size: 0,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                color_used: 0,
+                color_important: 0,
+            }),
+            colors,
+            bitmap_buffer: BitmapBuffer { a_data: expected.data.clone() },
+        };
+        let bitmap = wmf_core::converter::Bitmap::from(dib);
+
+        assert_eq!(bitmap.as_slice(), expected_bmp, "{desc}");
     }
 }
