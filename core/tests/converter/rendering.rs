@@ -1575,6 +1575,19 @@ fn texts() {
             ),
         ),
         case(
+            "TEXTOUT with a padding other than 0",
+            &FONT,
+            &[],
+            // StringLength, String, YStart, XStart
+            record_from_bytes(
+                RecordType::META_TEXTOUT as u16,
+                b"\x03\0a<b\xEE\x32\0\x3C\0",
+            ),
+            Ok(
+                r##"<svg viewBox="0 0 90 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66">a&lt;b</text></svg>"##,
+            ),
+        ),
+        case(
             "TEXTOUT with styles and spacing",
             &styled,
             &[
