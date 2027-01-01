@@ -54,14 +54,8 @@ impl BitmapInfoHeaderCore {
             crate::parser::BitCount::parse,
         )?;
 
-        if planes != 0x0001 {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: "The planes field must be 0x01".into(),
-            });
-        }
+        crate::parser::ParseError::expect_eq("planes", planes, 0x0001)?;
 
-        // `Colors::parse` relies on this check: it calls
-        // `BitmapInfoHeader::color_used`, which overflows for 32 bits.
         if !matches!(
             bit_count,
             crate::parser::BitCount::BI_BITCOUNT_1
@@ -82,5 +76,60 @@ impl BitmapInfoHeaderCore {
             Self { header_size, width, height, planes, bit_count },
             consumed_bytes,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(
+        planes: u16,
+        bit_count: u16,
+    ) -> Result<(BitmapInfoHeaderCore, usize), crate::parser::ParseError> {
+        // Width, Height, Planes, BitCount
+        let fields = [2, 3, planes, bit_count].map(u16::to_le_bytes);
+
+        BitmapInfoHeaderCore::parse(&mut &fields.concat()[..], 12)
+    }
+
+    #[test]
+    fn parse_accepts_the_bit_counts_of_windows() {
+        for (bit_count, is_valid) in [
+            (0, false),
+            (1, true),
+            (2, false),
+            (4, true),
+            (8, true),
+            (16, false),
+            (24, true),
+            (32, false),
+        ] {
+            let result = parse(1, bit_count);
+
+            assert_eq!(result.is_ok(), is_valid, "{bit_count} bits");
+
+            if let Ok((header, consumed)) = result {
+                assert_eq!(u16::from(header.bit_count), bit_count);
+                assert_eq!((header.width, header.height), (2, 3));
+                assert_eq!(consumed, 8);
+            }
+        }
+    }
+
+    #[test]
+    fn parse_rejects_other_numbers_of_planes() {
+        // A BitCount of 16 is invalid, too, but checked later.
+        for (planes, bit_count) in [(0, 1), (2, 1), (u16::MAX, 1), (0, 16)] {
+            let err = parse(planes, bit_count).unwrap_err();
+
+            assert!(
+                matches!(err, crate::parser::ParseError::MismatchedField {
+                    field: "planes",
+                    ..
+                }),
+                "{planes} planes, {bit_count} bits: {err:?}",
+            );
+        }
     }
 }

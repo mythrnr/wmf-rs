@@ -121,19 +121,14 @@ impl Colors {
         color_usage: crate::parser::ColorUsage,
         dib_header_info: &crate::parser::BitmapInfoHeader,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        // core header does not have color_used field.
-        if matches!(
-            dib_header_info.bit_count(),
-            crate::parser::BitCount::BI_BITCOUNT_5
-        ) {
+        let colors_length = dib_header_info.color_used() as usize;
+
+        if colors_length == 0 {
             return Ok((Colors::Null, 0));
         }
 
         if matches!(color_usage, crate::parser::ColorUsage::DIB_RGB_COLORS) {
-            return Self::parse_rgb_triples(
-                buf,
-                dib_header_info.color_used() as usize,
-            );
+            return Self::parse_rgb_triples(buf, colors_length);
         }
 
         Self::parse_from_color_usage(buf, color_usage, dib_header_info)
@@ -415,6 +410,64 @@ mod tests {
     }
 
     #[test]
+    fn core_headers_have_a_color_table_for_indexed_colors() {
+        use crate::parser::ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
+
+        for (bit_count, expected) in [
+            (crate::parser::BitCount::BI_BITCOUNT_0, None),
+            (crate::parser::BitCount::BI_BITCOUNT_1, Some(2)),
+            (crate::parser::BitCount::BI_BITCOUNT_2, Some(16)),
+            (crate::parser::BitCount::BI_BITCOUNT_3, Some(256)),
+            (crate::parser::BitCount::BI_BITCOUNT_4, None),
+            (crate::parser::BitCount::BI_BITCOUNT_5, None),
+            (crate::parser::BitCount::BI_BITCOUNT_6, None),
+        ] {
+            let header = crate::parser::BitmapInfoHeader::Core(
+                crate::parser::BitmapInfoHeaderCore {
+                    header_size: 12,
+                    width: 1,
+                    height: 1,
+                    planes: 1,
+                    bit_count,
+                },
+            );
+
+            for (usage, entry_size) in
+                [(DIB_RGB_COLORS, 3), (DIB_PAL_COLORS, 2)]
+            {
+                let case = format!("{bit_count:?} {usage:?}");
+                let (colors, consumed) =
+                    Colors::parse(&mut &[0; 1024][..], usage, &header).unwrap();
+                let actual = match colors {
+                    Colors::RGBTriple(values) => Some(values.len()),
+                    Colors::PaletteIndices(values) => Some(values.len()),
+                    Colors::Null => None,
+                    Colors::RGBQuad(_) => panic!("{case}: unexpected colors"),
+                };
+
+                let size = expected.unwrap_or(0) * entry_size;
+
+                assert_eq!(actual, expected, "{case}");
+                assert_eq!(consumed, size, "{case}");
+
+                if let Some(cut_off) = size.checked_sub(1) {
+                    let data = vec![0; cut_off];
+                    let err = Colors::parse(&mut &data[..], usage, &header)
+                        .unwrap_err();
+
+                    assert!(
+                        matches!(
+                            err,
+                            crate::parser::ParseError::FailedReadBuffer { .. }
+                        ),
+                        "{case}: {err}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn palette_indices_have_no_color_table() {
         const INFO: u32 = 40;
         const V4: u32 = 108;
@@ -434,7 +487,6 @@ mod tests {
         for (i, (header, masks, consumed)) in [
             (core(crate::parser::BitCount::BI_BITCOUNT_3), 0, 0),
             (core(crate::parser::BitCount::BI_BITCOUNT_5), 0, 0),
-            // 2 to the power of 32 colors do not fit into a u32.
             (core(crate::parser::BitCount::BI_BITCOUNT_6), 0, 0),
             (header(INFO, 8, crate::parser::Compression::BI_RGB), 0, 0),
             (header(INFO, 16, crate::parser::Compression::BI_RGB), 0, 0),

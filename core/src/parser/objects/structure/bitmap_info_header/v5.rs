@@ -171,7 +171,7 @@ impl BitmapInfoHeaderV5 {
         skip_all,
         err(level = tracing::Level::ERROR, Display),
     ))]
-    pub fn parse<R: crate::Read>(
+    pub(crate) fn parse<R: crate::Read>(
         buf: &mut R,
         header_size: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {

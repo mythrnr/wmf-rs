@@ -240,6 +240,7 @@
     "srcerase",
     "srcinvert",
     "srcpaint",
+    "srgb",
     "startdoc",
     "stretchblt",
     "stretchdib",
