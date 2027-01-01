@@ -10,21 +10,20 @@ use crate::{
     converter::{
         ConvertError, GraphicsObject, GraphicsObjects, PlayError,
         svg::{
-            ellipse::{Ellipse, EllipticalArc},
+            ellipse::Ellipse,
             node::{Data, Node},
             placement::{Destination, SourcePart},
             ternary_raster_operator::TernaryRasterOperator,
             util::{
-                DisplayPoint, Stroke, css_color_from_color_ref,
-                round_to_hundredths, url_string,
+                DisplayPoint, css_color_from_color_ref, round_to_hundredths,
+                url_string,
             },
         },
     },
     imports::*,
     parser::{
-        Brush, ExtTextOutOptions, META_EOF, META_INTERSECTCLIPRECT,
-        MetafileHeader, PointS, Rect, Region, TextAlignmentMode,
-        VerticalTextAlignmentMode,
+        META_EOF, META_INTERSECTCLIPRECT, MetafileHeader, PointS, Rect, Region,
+        TextAlignmentMode, VerticalTextAlignmentMode,
     },
 };
 
@@ -261,14 +260,14 @@ impl SVGPlayer {
         rect: &Rect,
         start: &PointS,
         end: &PointS,
-    ) -> Option<EllipticalArc> {
+    ) -> Option<crate::converter::svg::ellipse::EllipticalArc> {
         let context = &self.context_current;
         let ellipse = Ellipse::from(&context.rect_to_absolute_rect(rect));
         if ellipse.is_degenerate() {
             return None;
         }
 
-        let arc = EllipticalArc::new(
+        let arc = crate::converter::svg::ellipse::EllipticalArc::new(
             ellipse,
             &context.point_s_to_absolute_point(start),
             &context.point_s_to_absolute_point(end),
@@ -532,9 +531,8 @@ impl SVGPlayer {
         }
 
         if let Some(clip) = clip {
-            let shape = Self::rect_node(
-                &self.context_current.rect_to_absolute_rect(clip),
-            );
+            let shape = Node::new("rect")
+                .set_rect(&self.context_current.rect_to_absolute_rect(clip));
             let id = self
                 .document
                 .define_with_id("clip_text", Node::new("clipPath").add(shape));
@@ -553,7 +551,8 @@ impl SVGPlayer {
                 css_color_from_color_ref(&self.context_current.text_bk_color);
             element = Node::new("g")
                 .add(
-                    Self::rect_node(&opaque)
+                    Node::new("rect")
+                        .set_rect(&opaque)
                         .set_string("fill", fill)
                         .set_string("stroke", "none"),
                 )
@@ -578,15 +577,6 @@ impl SVGPlayer {
         )
     }
 
-    /// Returns a rectangle, given in SVG units, without a color.
-    fn rect_node(rect: &Rect) -> Node {
-        Node::new("rect")
-            .set("x", rect.left)
-            .set("y", rect.top)
-            .set("width", i32::from(rect.right) - i32::from(rect.left))
-            .set("height", i32::from(rect.bottom) - i32::from(rect.top))
-    }
-
     fn run_raster_operator(
         &mut self,
         record_number: usize,
@@ -602,7 +592,7 @@ impl SVGPlayer {
         self.push_element(record_number, elem)
     }
 
-    fn selected_brush(&self) -> &Arc<Brush> {
+    fn selected_brush(&self) -> &Arc<crate::parser::Brush> {
         &self.context_current.object_selected.brush
     }
 
@@ -635,7 +625,7 @@ impl SVGPlayer {
         record_number: usize,
         rect: Rect,
     ) -> Result<(), PlayError> {
-        let shape = Self::rect_node(&rect);
+        let shape = Node::new("rect").set_rect(&rect);
         let within = self
             .context_current
             .clip
@@ -652,16 +642,16 @@ impl SVGPlayer {
     }
 
     /// Returns the stroke of the selected pen.
-    fn stroke(&self) -> Stroke {
+    fn stroke(&self) -> crate::converter::svg::util::Stroke {
         let (scale, _) = self.context_current.scale();
 
-        Stroke::new(self.selected_pen(), scale)
+        crate::converter::svg::util::Stroke::new(self.selected_pen(), scale)
     }
 
     /// Returns a path that is drawn with the selected pen and not filled.
     fn stroked_path(&self, data: Data) -> Node {
         let path = Node::new("path")
-            .set_string("fill", "none")
+            .set_string("fill", crate::converter::svg::document::Fill::NONE)
             .set_string("d", String::from(data));
 
         self.stroke().set_props(path)
@@ -1320,8 +1310,8 @@ impl crate::converter::Player for SVGPlayer {
             text,
             width,
             &point,
-            rectangle_for(ExtTextOutOptions::ETO_OPAQUE),
-            rectangle_for(ExtTextOutOptions::ETO_CLIPPED),
+            rectangle_for(crate::parser::ExtTextOutOptions::ETO_OPAQUE),
+            rectangle_for(crate::parser::ExtTextOutOptions::ETO_CLIPPED),
         )?;
 
         Ok(self)
@@ -1389,7 +1379,7 @@ impl crate::converter::Player for SVGPlayer {
             .set("y", y)
             .set("width", width)
             .set("height", height)
-            .set_string("fill", "none")
+            .set_string("fill", crate::converter::svg::document::Fill::NONE)
             .set_string("stroke", fill)
             .set("stroke-width", round_to_hundredths(frame_width));
 

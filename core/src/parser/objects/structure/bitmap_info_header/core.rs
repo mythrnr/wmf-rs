@@ -42,13 +42,13 @@ impl BitmapInfoHeaderCore {
         buf: &mut R,
         header_size: u32,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         let mut consumed_bytes: usize = 0;
         let width = read_field(buf, &mut consumed_bytes)?;
         let height = read_field(buf, &mut consumed_bytes)?;
         let planes = read_field(buf, &mut consumed_bytes)?;
-        let bit_count = read_with(
+        let bit_count = crate::parser::records::read_with(
             buf,
             &mut consumed_bytes,
             crate::parser::BitCount::parse,

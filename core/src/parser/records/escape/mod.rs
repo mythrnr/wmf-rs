@@ -1259,9 +1259,9 @@ impl META_ESCAPE {
         buf: &mut R,
         record_size: &mut crate::parser::RecordSize,
     ) -> Result<(u16, crate::imports::Vec<u8>), crate::parser::ParseError> {
-        use crate::parser::records::{read_bytes_field, read_field};
+        use crate::parser::records::read_bytes_field;
 
-        let size = read_field(buf, record_size)?;
+        let size = crate::parser::records::read_field(buf, record_size)?;
         let data = read_bytes_field(buf, record_size, usize::from(size))?;
 
         crate::parser::records::consume_remaining_bytes(buf, *record_size)?;

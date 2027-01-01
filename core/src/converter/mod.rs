@@ -885,7 +885,11 @@ where
                             player = player.escape(record_number, record)?;
                         }
                         Err(err) => {
-                            error!(%record_number, ?err, "META_ESCAPE parse error");
+                            error!(
+                                %record_number,
+                                ?err,
+                                "META_ESCAPE parse error",
+                            );
 
                             malformed_escapes += 1;
                             if malformed_escapes == Self::MAX_MALFORMED_ESCAPES

@@ -43,9 +43,7 @@ impl META_CREATEPATTERNBRUSH {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{
-            discard_bytes, read_array, read_bytes_field, read_with,
-        };
+        use crate::parser::records::{read_array, read_bytes_field};
 
         const BITMAP16_FIELD_SIZE: usize = 14;
 
@@ -55,13 +53,13 @@ impl META_CREATEPATTERNBRUSH {
         )?;
 
         let bitmap16_start = record_size.consumed_bytes();
-        let bitmap16 = read_with(
+        let bitmap16 = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::Bitmap16::parse_without_bits,
         )?;
         let bitmap16_bytes = record_size.consumed_bytes() - bitmap16_start;
-        discard_bytes(
+        crate::parser::records::discard_bytes(
             buf,
             &mut record_size,
             BITMAP16_FIELD_SIZE - bitmap16_bytes,

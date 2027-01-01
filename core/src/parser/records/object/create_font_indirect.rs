@@ -81,9 +81,7 @@ impl META_CREATEFONTINDIRECT {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::records::test_helpers::{
-        build_record, parse_record_header,
-    };
+    use crate::parser::records::test_helpers::parse_record_header;
 
     /// The size of the record decides how much of the font is read and
     /// whether the rest is skipped.
@@ -104,7 +102,7 @@ mod tests {
             let mut payload = vec![0; 18];
             payload.resize(len.max(18), b'A');
             payload.truncate(len);
-            let data = build_record(
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + (len / 2) as u32,
                 crate::parser::RecordType::META_CREATEFONTINDIRECT as u16,
                 &payload,
@@ -120,7 +118,7 @@ mod tests {
 
     #[test]
     fn parse_truncated() {
-        let data = build_record(
+        let data = crate::parser::records::test_helpers::build_record(
             3 + 25,
             crate::parser::RecordType::META_CREATEFONTINDIRECT as u16,
             &[0; 49],

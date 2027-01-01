@@ -584,12 +584,10 @@ mod tests {
 
     #[test]
     fn null_characters_are_removed() {
-        use crate::parser::CharacterSet;
-
         for charset in [
-            CharacterSet::ANSI_CHARSET,
-            CharacterSet::OEM_CHARSET,
-            CharacterSet::JOHAB_CHARSET,
+            crate::parser::CharacterSet::ANSI_CHARSET,
+            crate::parser::CharacterSet::OEM_CHARSET,
+            crate::parser::CharacterSet::JOHAB_CHARSET,
         ] {
             let text = super::bytes_into_utf8(b"a\0b\0", charset);
 

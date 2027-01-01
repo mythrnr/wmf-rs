@@ -2,8 +2,8 @@ use crate::{
     converter::svg::util::round_to_hundredths,
     imports::*,
     parser::{
-        BinaryRasterOperation, CharacterSet, ColorRef, PointS, PolyFillMode,
-        Rect, StretchMode, VerticalTextAlignmentMode,
+        BinaryRasterOperation, ColorRef, PointS, PolyFillMode, Rect,
+        StretchMode, VerticalTextAlignmentMode,
     },
 };
 
@@ -239,7 +239,7 @@ impl DeviceContext {
     pub fn baseline_offset(
         &self,
         font_size: f32,
-        charset: CharacterSet,
+        charset: crate::parser::CharacterSet,
     ) -> f32 {
         let (ascent_ratio, descent_ratio) = Self::font_metrics(charset);
 
@@ -273,13 +273,13 @@ impl DeviceContext {
     /// Real metrics depend on the font, which the WMF stream does
     /// not embed; these averages are accurate enough to keep text
     /// inside its WMF bounding rectangle for both scripts.
-    pub fn font_metrics(charset: CharacterSet) -> (f32, f32) {
+    pub fn font_metrics(charset: crate::parser::CharacterSet) -> (f32, f32) {
         match charset {
-            CharacterSet::SHIFTJIS_CHARSET
-            | CharacterSet::HANGUL_CHARSET
-            | CharacterSet::JOHAB_CHARSET
-            | CharacterSet::GB2312_CHARSET
-            | CharacterSet::CHINESEBIG5_CHARSET => (1.0, 0.0),
+            crate::parser::CharacterSet::SHIFTJIS_CHARSET
+            | crate::parser::CharacterSet::HANGUL_CHARSET
+            | crate::parser::CharacterSet::JOHAB_CHARSET
+            | crate::parser::CharacterSet::GB2312_CHARSET
+            | crate::parser::CharacterSet::CHINESEBIG5_CHARSET => (1.0, 0.0),
             _ => (0.8, 0.2),
         }
     }

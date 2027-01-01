@@ -45,7 +45,7 @@ impl META_DIBCREATEPATTERNBRUSH {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{discard_bytes, read_field, read_with};
+        use crate::parser::records::{read_field, read_with};
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -59,7 +59,7 @@ impl META_DIBCREATEPATTERNBRUSH {
         };
         let color_usage = match Self::implied_color_usage(style) {
             Some(v) => {
-                discard_bytes(
+                crate::parser::records::discard_bytes(
                     buf,
                     &mut record_size,
                     size_of::<crate::parser::ColorUsage>(),
@@ -116,15 +116,14 @@ impl META_DIBCREATEPATTERNBRUSH {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::{
-        Brush, BrushStyle, ColorUsage, RecordType,
-        records::test_helpers::{build_record, parse_record_header},
-    };
+    use crate::parser::{Brush, records::test_helpers::parse_record_header};
 
     #[test]
     fn color_usage_depends_on_style() {
-        use BrushStyle::{BS_DIBPATTERNPT, BS_HATCHED, BS_PATTERN};
-        use ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
+        use crate::parser::{
+            BrushStyle::{BS_DIBPATTERNPT, BS_HATCHED, BS_PATTERN},
+            ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS},
+        };
 
         for (style, usage, expected_style, expected_usage) in [
             (BS_PATTERN, DIB_PAL_COLORS, BS_PATTERN, DIB_RGB_COLORS),
@@ -140,9 +139,9 @@ mod tests {
                 payload.extend(value.to_le_bytes());
             }
 
-            let data = build_record(
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + payload.len() as u32 / 2,
-                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                crate::parser::RecordType::META_DIBCREATEPATTERNBRUSH as u16,
                 &payload,
             );
             let (rs, rf, mut reader) = parse_record_header(&data);
@@ -186,9 +185,9 @@ mod tests {
             }
             payload.extend(0..10_u8);
 
-            let data = build_record(
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + payload.len() as u32 / 2,
-                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                crate::parser::RecordType::META_DIBCREATEPATTERNBRUSH as u16,
                 &payload,
             );
             let (rs, rf, mut reader) = parse_record_header(&data);
@@ -206,9 +205,9 @@ mod tests {
     fn parse_truncated() {
         // Ends before and in Style, and before and in ColorUsage.
         for payload in [&[][..], &[0x03], &[0x03, 0x00], &[0x03, 0x00, 0x01]] {
-            let data = build_record(
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + 10,
-                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                crate::parser::RecordType::META_DIBCREATEPATTERNBRUSH as u16,
                 payload,
             );
             let (rs, rf, mut reader) = parse_record_header(&data);
@@ -227,8 +226,10 @@ mod tests {
 
     #[test]
     fn undefined_values_are_replaced_or_rejected() {
-        use BrushStyle::{BS_DIBPATTERNPT, BS_PATTERN};
-        use ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS};
+        use crate::parser::{
+            BrushStyle::{BS_DIBPATTERNPT, BS_PATTERN},
+            ColorUsage::{DIB_PAL_COLORS, DIB_RGB_COLORS},
+        };
 
         // The smallest and the largest undefined values
         const STYLES: [u16; 2] = [0x000A, 0xFFFF];
@@ -252,9 +253,9 @@ mod tests {
                 payload.extend(value.to_le_bytes());
             }
 
-            let data = build_record(
+            let data = crate::parser::records::test_helpers::build_record(
                 3 + payload.len() as u32 / 2,
-                RecordType::META_DIBCREATEPATTERNBRUSH as u16,
+                crate::parser::RecordType::META_DIBCREATEPATTERNBRUSH as u16,
                 &payload,
             );
             let (rs, rf, mut reader) = parse_record_header(&data);

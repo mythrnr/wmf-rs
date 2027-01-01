@@ -141,15 +141,13 @@ impl Bitmap16 {
     fn default_colors(
         bit_count: crate::parser::BitCount,
     ) -> Result<crate::parser::Colors, crate::parser::ParseError> {
-        use crate::parser::BitCount;
-
         let colors: &[[u8; 3]] = match bit_count {
-            BitCount::BI_BITCOUNT_1 => &Self::monochrome_colors(
+            crate::parser::BitCount::BI_BITCOUNT_1 => &Self::monochrome_colors(
                 &crate::parser::ColorRef::black(),
                 &crate::parser::ColorRef::white(),
             ),
-            BitCount::BI_BITCOUNT_2 => &Self::VGA_COLORS,
-            BitCount::BI_BITCOUNT_3 => {
+            crate::parser::BitCount::BI_BITCOUNT_2 => &Self::VGA_COLORS,
+            crate::parser::BitCount::BI_BITCOUNT_3 => {
                 return Err(crate::parser::ParseError::NotSupported {
                     cause: "bitmap with 8 bits per pixel without a palette"
                         .into(),
@@ -161,12 +159,8 @@ impl Bitmap16 {
         Ok(crate::parser::Colors::RGBQuad(
             colors
                 .iter()
-                .map(|&[red, green, blue]| crate::parser::RGBQuad {
-                    blue,
-                    green,
-                    red,
-                    reserved: 0,
-                })
+                .copied()
+                .map(crate::parser::RGBQuad::from_rgb)
                 .collect(),
         ))
     }
@@ -314,7 +308,7 @@ mod tests {
         data.extend_from_slice(&0_i16.to_le_bytes()); // typ
         data.extend_from_slice(&width.to_le_bytes());
         data.extend_from_slice(&height.to_le_bytes());
-        data.extend_from_slice(&width.to_le_bytes()); // width_bytes (matches `width` for simplicity)
+        data.extend_from_slice(&width.to_le_bytes()); // width_bytes
         data.push(0x01); // planes (must be 0x01)
         data.push(bits_pixel);
         data

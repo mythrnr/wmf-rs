@@ -4,9 +4,7 @@ impl crate::parser::META_ESCAPE {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{
-            discard_bytes, read_bytes_field, read_field,
-        };
+        use crate::parser::records::{discard_bytes, read_field};
 
         let byte_count: u16 = read_field(buf, &mut record_size)?;
         // ByteCount does not include the fields up to itself.
@@ -35,7 +33,7 @@ impl crate::parser::META_ESCAPE {
 
         discard_bytes(buf, &mut record_size, undefined_space_size)?;
 
-        let color_table_buffer = read_bytes_field(
+        let color_table_buffer = crate::parser::records::read_bytes_field(
             buf,
             &mut record_size,
             color_table_end - usize::from(start),

@@ -31,7 +31,7 @@ impl PolyPolygon {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         // The number of points comes from the file and can claim megabytes
         // that never follow, so only this many are reserved before reading.
@@ -62,7 +62,7 @@ impl PolyPolygon {
         );
 
         for _ in 0..number_of_points {
-            let v = read_with(
+            let v = crate::parser::records::read_with(
                 buf,
                 &mut consumed_bytes,
                 crate::parser::PointS::parse,

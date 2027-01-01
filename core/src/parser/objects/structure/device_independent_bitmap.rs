@@ -206,7 +206,7 @@ impl Colors {
         color_usage: crate::parser::ColorUsage,
         dib_header_info: &crate::parser::BitmapInfoHeader,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         let mut consumed_bytes: usize = 0;
 
@@ -218,7 +218,7 @@ impl Colors {
                 );
 
                 for _ in 0..colors_length {
-                    let v = read_with(
+                    let v = crate::parser::records::read_with(
                         buf,
                         &mut consumed_bytes,
                         crate::parser::RGBQuad::parse,

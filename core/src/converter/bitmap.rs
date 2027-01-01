@@ -493,16 +493,7 @@ impl BitmapColors {
                     })
                     .collect(),
             ),
-            _ => Colors::RGBQuad(
-                colors
-                    .map(|[red, green, blue]| RGBQuad {
-                        blue,
-                        green,
-                        red,
-                        reserved: 0,
-                    })
-                    .collect(),
-            ),
+            _ => Colors::RGBQuad(colors.map(RGBQuad::from_rgb).collect()),
         }
     }
 

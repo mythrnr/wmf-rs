@@ -40,7 +40,7 @@ impl META_EXTFLOODFILL {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_with;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
@@ -51,8 +51,8 @@ impl META_EXTFLOODFILL {
             read_with(buf, &mut record_size, crate::parser::FloodFill::parse)?;
         let color_ref =
             read_with(buf, &mut record_size, crate::parser::ColorRef::parse)?;
-        let y = read_field(buf, &mut record_size)?;
-        let x = read_field(buf, &mut record_size)?;
+        let y = crate::parser::records::read_field(buf, &mut record_size)?;
+        let x = crate::parser::records::read_field(buf, &mut record_size)?;
 
         crate::parser::records::consume_remaining_bytes(buf, record_size)?;
 

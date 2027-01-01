@@ -130,14 +130,14 @@ impl META_STRETCHBLT {
         mut record_size: crate::parser::RecordSize,
         record_function: u16,
     ) -> Result<Self, crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         crate::parser::records::check_lower_byte_matches(
             record_function,
             crate::parser::RecordType::META_STRETCHBLT,
         )?;
 
-        let raster_operation = read_with(
+        let raster_operation = crate::parser::records::read_with(
             buf,
             &mut record_size,
             crate::parser::TernaryRasterOperation::parse,
@@ -173,7 +173,7 @@ impl META_STRETCHBLT {
                 x_dest,
             }
         } else {
-            let target = read_with(
+            let target = crate::parser::records::read_with(
                 buf,
                 &mut record_size,
                 crate::parser::Bitmap16::parse,

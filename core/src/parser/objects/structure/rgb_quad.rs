@@ -38,9 +38,24 @@ impl RGBQuad {
     }
 }
 
+impl RGBQuad {
+    /// Converts red, green and blue, in this order.
+    pub(crate) fn from_rgb([red, green, blue]: [u8; 3]) -> Self {
+        Self { blue, green, red, reserved: 0 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_red_green_and_blue() {
+        let RGBQuad { blue, green, red, reserved } =
+            RGBQuad::from_rgb([1, 2, 3]);
+
+        assert_eq!([red, green, blue, reserved], [1, 2, 3, 0]);
+    }
 
     #[test]
     fn parse_ok() {

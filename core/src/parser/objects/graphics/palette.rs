@@ -25,7 +25,7 @@ impl Palette {
     pub fn parse<R: crate::Read>(
         buf: &mut R,
     ) -> Result<(Self, usize), crate::parser::ParseError> {
-        use crate::parser::records::{read_field, read_with};
+        use crate::parser::records::read_field;
 
         let mut consumed_bytes: usize = 0;
         let start = read_field(buf, &mut consumed_bytes)?;
@@ -35,7 +35,7 @@ impl Palette {
             Vec::with_capacity(number_of_entries as usize);
 
         for _ in 0..number_of_entries {
-            let v = read_with(
+            let v = crate::parser::records::read_with(
                 buf,
                 &mut consumed_bytes,
                 crate::parser::PaletteEntry::parse,
