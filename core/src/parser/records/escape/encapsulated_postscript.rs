@@ -16,20 +16,21 @@ impl crate::parser::META_ESCAPE {
             read_with(buf, &mut record_size, crate::parser::PointL::parse)?,
         ];
 
-        crate::parser::ParseError::expect_le(
-            "size (vs byte_count)",
-            size,
-            u32::from(byte_count),
-        )?;
-
-        // `size` includes itself, `version` and `points`.
+        // `byte_count` and `size` include the fixed fields. Bytes beyond
+        // `byte_count` do not belong to the data, even if `size` includes them.
         let fixed_fields_size = record_size.consumed_bytes() - size_start;
-        let Some(data_length) = (size as usize).checked_sub(fixed_fields_size)
+        let (field, total_size) = core::cmp::min_by_key(
+            ("byte_count", u32::from(byte_count)),
+            ("size", size),
+            |(_, value)| *value,
+        );
+        let Some(data_length) =
+            (total_size as usize).checked_sub(fixed_fields_size)
         else {
             return Err(crate::parser::ParseError::UnexpectedPattern {
                 cause: format!(
-                    "The size field must be at least {fixed_fields_size}, got \
-                     {size}",
+                    "The {field} field must be at least {fixed_fields_size}, \
+                     got {total_size}",
                 )
                 .into(),
             });

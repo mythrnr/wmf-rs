@@ -16,6 +16,8 @@ const DIB_PAL_INDICES: u16 = 2;
 
 const DIB_RGB_COLORS: u16 = 0;
 
+const LCS_SRGB: u32 = 0x7352_4742;
+
 const META_BITBLT: u16 = 0x0922;
 
 const META_CREATEPATTERNBRUSH: u16 = 0x01F9;
@@ -279,6 +281,35 @@ fn dib_with_palette_indices() -> Vec<u8> {
     dib.extend([0, 0, 1, 0]); // Palette indexes 0 and 1
     dib.extend([0b0100_0000, 0, 0, 0]);
     dib
+}
+
+/// A BitmapV5Header for 2x1 pixels without compression. The fields behind
+/// Compression have different values. ColorUsed is 0.
+fn v5_header(bit_count: u16, color_space: u32) -> Vec<u8> {
+    let mut header = Dib {
+        width: 2,
+        height: 1,
+        bit_count,
+        compression: BI_RGB,
+        image_size: 20,
+        color_used: 0,
+        colors: vec![],
+        data: vec![],
+    }
+    .header();
+    header[..4].copy_from_slice(&124_u32.to_le_bytes());
+    header[24..28].copy_from_slice(&21_u32.to_le_bytes()); // XPelsPerMeter
+    header[28..32].copy_from_slice(&22_u32.to_le_bytes()); // YPelsPerMeter
+    header[36..40].copy_from_slice(&23_u32.to_le_bytes()); // ColorImportant
+    // Masks, AlphaMask
+    header.extend((24..=27_u32).flat_map(u32::to_le_bytes));
+    header.extend(color_space.to_le_bytes());
+    // Endpoints, GammaRed, GammaGreen, GammaBlue
+    header.extend((5..=16_u32).flat_map(u32::to_le_bytes));
+    header.extend(4_u32.to_le_bytes()); // Intent
+    // ProfileData, ProfileSize, Reserved
+    header.extend((17..=19_u32).flat_map(u32::to_le_bytes));
+    header
 }
 
 /// Returns the first two colors of a BMP with a 40-byte header.
@@ -809,21 +840,11 @@ fn dib_headers_are_kept() {
     v4[..4].copy_from_slice(&108_u32.to_le_bytes());
     v4.extend(MASKS_565.concat());
     v4.extend(0_u32.to_le_bytes()); // AlphaMask
-    v4.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
+    v4.extend(LCS_SRGB.to_le_bytes());
     v4.extend([0; 48]); // Endpoints, GammaRed, GammaGreen, GammaBlue
     v4.extend([0x00, 0xF8, 0x1F, 0x00]);
 
-    // Every field has a value of its own, so that none can be mixed up.
-    let mut v5 = Dib { bit_count: 24, compression: BI_RGB, ..info }.header();
-    v5[..4].copy_from_slice(&124_u32.to_le_bytes());
-    // Masks, AlphaMask
-    v5.extend((1..=4_u32).flat_map(u32::to_le_bytes));
-    v5.extend(0x7352_4742_u32.to_le_bytes()); // LCS_sRGB
-    // Endpoints, GammaRed, GammaGreen, GammaBlue
-    v5.extend((5..=16_u32).flat_map(u32::to_le_bytes));
-    v5.extend(4_u32.to_le_bytes()); // Intent
-    // ProfileData, ProfileSize, Reserved
-    v5.extend((17..=19_u32).flat_map(u32::to_le_bytes));
+    let mut v5 = v5_header(24, LCS_SRGB);
     v5.extend([1, 2, 3, 4, 5, 6, 0, 0]);
 
     for (desc, dib) in [
@@ -836,6 +857,89 @@ fn dib_headers_are_kept() {
             .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
 
         assert_eq!(embedded_bmp(&svg)[BMP_FILE_HEADER_SIZE..], dib, "{desc}");
+    }
+}
+
+/// The BMP gets a header of a defined size. The fields that the DIB lacks are
+/// 0.
+#[test]
+fn dib_headers_of_unusual_sizes_are_completed() {
+    let full_header = v5_header(1, LCS_SRGB);
+    let colors_and_pixels = [RED, BLUE, [0x40, 0, 0, 0]].concat();
+
+    for (size, bmp_header_size) in [
+        (16_u8, 40_u8),
+        (39, 40),
+        (41, 108),
+        (52, 108),
+        (56, 108),
+        (107, 108),
+        (109, 124),
+        (112, 124),
+        (123, 124),
+    ] {
+        let mut header = full_header[..size.into()].to_vec();
+        header[0] = size;
+        let dib = [&header[..], &colors_and_pixels].concat();
+
+        header[0] = bmp_header_size;
+        header.resize(bmp_header_size.into(), 0);
+        let expected = [&header[..], &colors_and_pixels].concat();
+
+        let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| panic!("{size}: conversion failed: {err}"));
+        let bmp = embedded_bmp(&svg);
+        let (file_header, content) = bmp.split_at(BMP_FILE_HEADER_SIZE);
+        let data_offset = file_header.len() + usize::from(bmp_header_size) + 8;
+
+        assert_eq!(content, expected, "{size}");
+        assert_eq!(
+            file_header[10..],
+            u32::try_from(data_offset).unwrap().to_le_bytes(),
+            "{size}: position of the pixels",
+        );
+    }
+}
+
+/// The profile is behind the pixels and not part of the BMP.
+#[test]
+fn dibs_do_not_refer_to_their_color_profile() {
+    const LCS_PROFILE_EMBEDDED: u32 = 0x4D42_4544;
+    const LCS_PROFILE_LINKED: u32 = 0x4C49_4E4B;
+    const LCS_WINDOWS_COLOR_SPACE: u32 = 0x5769_6E20;
+
+    for (color_space, keeps_profile) in [
+        (0, true), // LCS_CALIBRATED_RGB
+        (LCS_SRGB, true),
+        (LCS_WINDOWS_COLOR_SPACE, true),
+        (LCS_PROFILE_EMBEDDED, false),
+        (LCS_PROFILE_LINKED, false),
+    ] {
+        let full_header = v5_header(24, color_space);
+
+        for size in [108_u8, 124] {
+            let mut dib = full_header[..size.into()].to_vec();
+            dib[0] = size;
+            dib.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+            let mut expected = dib.clone();
+            if !keeps_profile {
+                expected[56..60].copy_from_slice(&LCS_SRGB.to_le_bytes());
+                if size == 124 {
+                    expected[112..120].fill(0); // ProfileData, ProfileSize
+                }
+            }
+
+            let wmf = wmf_with_dib(DIB_RGB_COLORS, &dib);
+            let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+                .expect("conversion failed");
+
+            assert_eq!(
+                embedded_bmp(&svg)[BMP_FILE_HEADER_SIZE..],
+                expected,
+                "{color_space:#X}, {size} bytes",
+            );
+        }
     }
 }
 

@@ -177,7 +177,10 @@ impl Bitmap16 {
     fn dib_pixels(&self) -> Result<Vec<u8>, crate::parser::ParseError> {
         const ROW_ALIGNMENT: usize = 4;
 
-        let length = self.calc_length();
+        let row_size = self.row_size() as usize;
+        // `calc_length` returns too little above 2 GiB. With up to 32 bits per
+        // pixel, the length fits into a `usize` of 32 bits.
+        let length = row_size * self.height as usize;
         let bits = self.bits.get(..length).ok_or_else(|| {
             crate::parser::ParseError::UnexpectedPattern {
                 cause: format!(
@@ -191,7 +194,6 @@ impl Bitmap16 {
         // A DIB begins with the bottom row, and its rows end at a multiple of
         // 4 bytes. MS-WMF does not say that a Bitmap16 begins with the top row,
         // but it is a device-dependent bitmap, which Windows stores like that.
-        let row_size = self.row_size() as usize;
         let rows = bits.chunks_exact(row_size).rev();
         let mut a_data = Vec::with_capacity(
             rows.len() * row_size.next_multiple_of(ROW_ALIGNMENT),
@@ -558,6 +560,23 @@ mod tests {
 
             assert_eq!(actual, expected, "{size} bytes");
         }
+    }
+
+    /// `calc_length` saturates for this bitmap.
+    #[test]
+    fn dibs_need_all_pixels_above_2_gib() {
+        let bitmap = bitmap(i16::MAX, i16::MAX, 32, vec![]);
+
+        assert_eq!(
+            DeviceIndependentBitmap::try_from(bitmap)
+                .map_err(|err| err.to_string())
+                .err()
+                .as_deref(),
+            Some(
+                "unexpected bytes pattern: Bitmap16 with 0 bytes of pixels \
+                 instead of 4294705156",
+            ),
+        );
     }
 
     #[test]

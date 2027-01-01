@@ -273,13 +273,6 @@ fn invalid_payloads_are_rejected() {
     for (escape_id, byte_count, payload, expected) in [
         (MetafileEscapes::CLIP_TO_PATH, 3, vec![0; 4], "byte_count"),
         (MetafileEscapes::CLIP_TO_PATH, 6, vec![0; 6], "byte_count"),
-        // Size is above ByteCount and also below its minimum.
-        (
-            MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
-            19,
-            [&[20][..], &[0; 31]].concat(),
-            "size (vs byte_count)",
-        ),
         // The record data ends 12 bytes behind the beginning of the record.
         (
             MetafileEscapes::GETCOLORTABLE,
@@ -369,6 +362,12 @@ fn values_below_their_minimum_are_rejected() {
             "The size field must be at least 32, got 31",
         ),
         (
+            MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
+            31,
+            [&[34][..], &[0; 33]].concat(),
+            "The byte_count field must be at least 32, got 31",
+        ),
+        (
             MetafileEscapes::GETCOLORTABLE,
             6,
             vec![11, 0, 1, 2, 3, 4],
@@ -394,6 +393,12 @@ fn truncated_payloads_are_rejected() {
         (MetafileEscapes::ENCAPSULATED_POSTSCRIPT, vec![0; 32], &[
             3, 7, 8, 15, 16, 23, 24, 31,
         ]),
+        // The data, and the bytes behind ByteCount that Size includes
+        (
+            MetafileEscapes::ENCAPSULATED_POSTSCRIPT,
+            [&[36][..], &[0; 35]].concat(),
+            &[32, 33, 34, 35],
+        ),
         (MetafileEscapes::GETCOLORTABLE, vec![0; 2], &[0, 1]),
         (MetafileEscapes::GET_PS_FEATURESETTING, vec![0; 4], &[0, 3]),
         // CommentIdentifier, the other fixed fields, and the bytes behind them
@@ -451,8 +456,8 @@ fn parse_rejects_record_function_mismatch() {
     );
 }
 
-/// Size includes Size, Version and Points, so it cannot be below 32, and it
-/// cannot be above ByteCount.
+/// Size and ByteCount include Size, Version and Points, so they cannot be below
+/// 32. The data ends where the smaller one of them does.
 #[test]
 fn encapsulated_postscript_checks_size() {
     for (byte_count, size, expected) in [
@@ -460,9 +465,15 @@ fn encapsulated_postscript_checks_size() {
         (34, 31, None),
         (34, 32, Some(&[][..])),
         (34, 34, Some(&[0xAA, 0xBB])),
-        (33, 34, None),
+        (34, 35, Some(&[0xAA, 0xBB])),
+        (34, u32::MAX, Some(&[0xAA, 0xBB])),
+        (33, 34, Some(&[0xAA])),
+        (32, 34, Some(&[])),
+        (31, 34, None),
+        (0, 34, None),
         // More than the record has
         (35, 35, None),
+        (u16::MAX, u32::MAX, None),
     ] {
         let mut payload = Vec::new();
         payload.extend_from_slice(&size.to_le_bytes());
@@ -474,13 +485,18 @@ fn encapsulated_postscript_checks_size() {
             &payload,
         );
         let actual = parse_escape_record(&record).ok().map(|v| match v {
-            META_ESCAPE::ENCAPSULATED_POSTSCRIPT { data, .. } => data,
+            META_ESCAPE::ENCAPSULATED_POSTSCRIPT {
+                byte_count,
+                size,
+                data,
+                ..
+            } => (byte_count, size, data),
             v => panic!("unexpected variant: {v:?}"),
         });
 
         assert_eq!(
-            actual.as_deref(),
-            expected,
+            actual,
+            expected.map(|data| (byte_count, size, data.to_vec())),
             "ByteCount {byte_count}, Size {size}",
         );
     }

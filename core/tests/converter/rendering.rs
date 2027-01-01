@@ -62,6 +62,7 @@ const FONT: FontParams = FontParams {
 
 const SHIFT_JIS: u8 = 128;
 const SYMBOL: u8 = 2;
+const VIETNAMESE: u8 = 163;
 
 fn create_font(font: &FontParams) -> Vec<u8> {
     let mut params =
@@ -1395,6 +1396,42 @@ fn texts() {
             ext_text_out(b"abc", 0, &[5, 6, 7]),
             Ok(
                 r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>α</tspan><tspan x="65">β</tspan><tspan x="71">χ</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances of bytes without a symbol",
+            &symbol,
+            &[],
+            ext_text_out(b"\x80a\x81\x82b\x83", 0, &[1, 2, 4, 8, 16, 32]),
+            Ok(
+                r##"<svg viewBox="0 0 123 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan x="61">α</tspan><tspan x="75">β</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances without any symbol",
+            &symbol,
+            &[],
+            ext_text_out(b"\x80\x81", 0, &[5, 6]),
+            Ok(
+                r##"<svg viewBox="0 0 71 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances of a character with a combining accent",
+            &FontParams { charset: VIETNAMESE, ..FONT },
+            &[],
+            ext_text_out(b"a\xCCb", 0, &[5, 6, 7]),
+            Ok(
+                "<svg viewBox=\"0 0 78 70\" xmlns=\"http://www.w3.org/2000/svg\"><text fill=\"#000000\" font-family=\"&apos;Arial&apos;\" font-size=\"20\" font-weight=\"400\" id=\"elem3\" text-anchor=\"start\" x=\"60\" y=\"66\"><tspan>a\u{300}</tspan><tspan x=\"71\">b</tspan></text></svg>",
+            ),
+        ),
+        case(
+            "Distances of null characters",
+            &FONT,
+            &[],
+            ext_text_out(b"a\0b", 0, &[5, 6, 7]),
+            Ok(
+                r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="71">b</tspan></text></svg>"##,
             ),
         ),
         case(

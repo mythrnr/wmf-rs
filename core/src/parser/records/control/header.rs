@@ -46,22 +46,19 @@ impl META_HEADER {
     ) -> Result<(Self, usize), crate::parser::ParseError> {
         use crate::parser::records::{read_field, read_with};
 
-        // The caller has read `key`, which holds Type and HeaderSize. Only
-        // the bytes of Type are counted here.
-        let bytes: [u8; 4] = key.to_le_bytes();
-        let mut b = &bytes[..];
-        let mut consumed_bytes: usize = 0;
+        // The caller has read and counted `key`, which holds Type and
+        // HeaderSize.
+        let key = key.to_le_bytes();
+        let mut key = &key[..];
+        let mut consumed_key_bytes: usize = 0;
         let typ = read_with(
-            &mut b,
-            &mut consumed_bytes,
+            &mut key,
+            &mut consumed_key_bytes,
             crate::parser::MetafileType::parse,
         )?;
-        // `header_size` is read from the in-memory `key` buffer, so its
-        // byte count must not be added to the externally reported
-        // `consumed_bytes`.
-        let mut throwaway: usize = 0;
-        let header_size = read_field(&mut b, &mut throwaway)?;
+        let header_size = read_field(&mut key, &mut consumed_key_bytes)?;
 
+        let mut consumed_bytes: usize = 0;
         let version = read_with(
             buf,
             &mut consumed_bytes,

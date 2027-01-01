@@ -24,22 +24,31 @@ impl Bitmap {
 
         // The table never has more entries than the bit count allows, but a
         // reader could take a larger value from the file literally.
-        let max_colors = match header_info {
-            // Has no field for the number of colors.
-            BitmapInfoHeader::Core(_) => u32::MAX,
-            header => header.color_used(),
+        let max_colors = header_info.color_used();
+        // Not the HeaderSize of the file, which can be smaller. The fields that
+        // it lacks are written, too.
+        let header_size = match header_info {
+            BitmapInfoHeader::Core(_) => {
+                crate::parser::BitmapInfoHeaderCore::HEADER_SIZE
+            }
+            BitmapInfoHeader::Info(_) => BitmapInfoHeaderInfo::HEADER_SIZE,
+            BitmapInfoHeader::V4(_) => {
+                crate::parser::BitmapInfoHeaderV4::HEADER_SIZE
+            }
+            BitmapInfoHeader::V5(_) => {
+                crate::parser::BitmapInfoHeaderV5::HEADER_SIZE
+            }
         };
-        let mut header_and_colors = vec![];
+        let mut header_and_colors = header_size.to_le_bytes().to_vec();
 
         match header_info {
             BitmapInfoHeader::Core(crate::parser::BitmapInfoHeaderCore {
-                header_size,
+                header_size: _,
                 width,
                 height,
                 planes,
                 bit_count,
             }) => {
-                header_and_colors.extend(header_size.to_le_bytes());
                 header_and_colors.extend(width.to_le_bytes());
                 header_and_colors.extend(height.to_le_bytes());
                 header_and_colors.extend(planes.to_le_bytes());
@@ -131,13 +140,14 @@ impl Bitmap {
         &self.0
     }
 
+    /// Writes the fields behind HeaderSize.
     fn extend_info(
         bytes: &mut Vec<u8>,
         header: &BitmapInfoHeaderInfo,
         max_colors: u32,
     ) {
         let BitmapInfoHeaderInfo {
-            header_size,
+            header_size: _,
             width,
             height,
             planes,
@@ -150,7 +160,6 @@ impl Bitmap {
             color_important,
         } = header;
 
-        bytes.extend(header_size.to_le_bytes());
         bytes.extend(width.to_le_bytes());
         bytes.extend(height.to_le_bytes());
         bytes.extend(planes.to_le_bytes());
@@ -213,7 +222,14 @@ impl Bitmap {
         bytes.extend(green_mask.to_le_bytes());
         bytes.extend(blue_mask.to_le_bytes());
         bytes.extend(alpha_mask.to_le_bytes());
-        bytes.extend((*color_space_type as u32).to_le_bytes());
+        bytes.extend(
+            if Self::has_profile(*color_space_type) {
+                crate::parser::LogicalColorSpace::LCS_sRGB as u32
+            } else {
+                *color_space_type as u32
+            }
+            .to_le_bytes(),
+        );
 
         for endpoint in [&endpoints.red, &endpoints.green, &endpoints.blue] {
             bytes.extend(endpoint.x.to_le_bytes());
@@ -285,10 +301,27 @@ impl Bitmap {
             max_colors,
         );
 
+        let (profile_data, profile_size) =
+            if Self::has_profile(*color_space_type) {
+                (0, 0)
+            } else {
+                (*profile_data, *profile_size)
+            };
+
         bytes.extend((*intent as u32).to_le_bytes());
         bytes.extend(profile_data.to_le_bytes());
         bytes.extend(profile_size.to_le_bytes());
         bytes.extend(reserved.to_le_bytes());
+    }
+
+    /// Returns whether a color profile defines the colors. The parser does not
+    /// read the profile, so a BMP that refers to it would be broken.
+    fn has_profile(color_space_type: crate::parser::LogicalColorSpace) -> bool {
+        matches!(
+            color_space_type,
+            crate::parser::LogicalColorSpace::LCS_PROFILE_LINKED
+                | crate::parser::LogicalColorSpace::LCS_PROFILE_EMBEDDED
+        )
     }
 }
 

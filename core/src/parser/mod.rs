@@ -489,38 +489,96 @@ const fn map_symbol_charset(byte: u8) -> Option<char> {
 mod tests {
     use super::ParseError;
 
-    /// The lengths assign the distances between characters to the characters.
+    /// The offsets tell which entries of Dx, one per byte, belong to a
+    /// character.
     #[test]
-    fn texts_are_decoded_and_know_their_length() {
-        use crate::parser::CharacterSet;
+    fn texts_are_decoded_and_know_the_offsets_of_their_characters() {
+        use crate::parser::CharacterSet::{
+            ANSI_CHARSET, GB2312_CHARSET, GREEK_CHARSET, JOHAB_CHARSET,
+            OEM_CHARSET, SHIFTJIS_CHARSET, SYMBOL_CHARSET,
+        };
 
-        for (charset, bytes, expected) in [
-            (CharacterSet::ANSI_CHARSET, &b"a\xE9"[..], "aé"),
-            (
-                CharacterSet::OEM_CHARSET,
-                b"a \x82\xC9\xE6\xFE\xFF",
-                "a é╔µ■\u{A0}",
-            ),
-            (CharacterSet::JOHAB_CHARSET, b"a\x88\x61b", "a\u{FFFD}b"),
-            // A character that lacks its second byte
-            (CharacterSet::JOHAB_CHARSET, b"a\x88", "a\u{FFFD}"),
-            (CharacterSet::SHIFTJIS_CHARSET, b"a\x82\xA0", "aあ"),
-            // Not valid in the charset
-            (CharacterSet::SHIFTJIS_CHARSET, b"a\xFFb", "a\u{FFFD}b"),
-            (CharacterSet::GREEK_CHARSET, b"\xAA\xE1", "\u{FFFD}α"),
+        for (charset, bytes, expected, offsets) in [
+            (ANSI_CHARSET, &b""[..], "", &[][..]),
+            (ANSI_CHARSET, b"a\xE9", "aé", &[0, 1]),
             // The byte order mark of UTF-8
-            (CharacterSet::ANSI_CHARSET, b"\xEF\xBB\xBFa", "ï»¿a"),
-            (CharacterSet::SYMBOL_CHARSET, b"ab", "αβ"),
+            (ANSI_CHARSET, b"\xEF\xBB\xBFa", "ï»¿a", &[0, 1, 2, 3]),
+            (ANSI_CHARSET, b"\0a\0\0b\0", "ab", &[1, 4]),
+            // A character of 4 bytes
+            (GB2312_CHARSET, b"a\x81\x30\x81\x30b", "a\u{80}b", &[0, 1, 5]),
+            // The beginning of such a character, whose second byte is a digit
+            (GB2312_CHARSET, b"\x82\x30ab", "\u{FFFD}0ab", &[0, 1, 2, 3]),
+            (GB2312_CHARSET, b"\x82\x30\x82\x61b", "\u{FFFD}0俛b", &[
+                0, 1, 2, 4,
+            ]),
+            (GREEK_CHARSET, b"\xAA\xE1", "\u{FFFD}α", &[0, 1]),
+            (JOHAB_CHARSET, b"a\x88\x61b", "a\u{FFFD}b", &[0, 1, 3]),
+            (JOHAB_CHARSET, b"\0a\x88\0b", "a\u{FFFD}b", &[1, 2, 4]),
+            // A character that lacks its second byte
+            (JOHAB_CHARSET, b"a\x88", "a\u{FFFD}", &[0, 1]),
+            (OEM_CHARSET, b"a \x82\xC9\xE6\xFE\xFF", "a é╔µ■\u{A0}", &[
+                0, 1, 2, 3, 4, 5, 6,
+            ]),
+            (OEM_CHARSET, b"\0a\0b", "ab", &[1, 3]),
+            (SHIFTJIS_CHARSET, b"a\x82\xA0\x82\xA2b", "aあいb", &[
+                0, 1, 3, 5,
+            ]),
+            (SHIFTJIS_CHARSET, b"\x82\xA0\0b", "あb", &[0, 3]),
+            // Not valid in the charset
+            (SHIFTJIS_CHARSET, b"a\xFFb", "a\u{FFFD}b", &[0, 1, 2]),
+            (SHIFTJIS_CHARSET, b"\x82\xFFb", "\u{FFFD}b", &[0, 2]),
+            (SHIFTJIS_CHARSET, b"\x82!b", "\u{FFFD}!b", &[0, 1, 2]),
+            (SHIFTJIS_CHARSET, b"\x82\0b", "\u{FFFD}b", &[0, 2]),
+            (SHIFTJIS_CHARSET, b"a\x82", "a\u{FFFD}", &[0, 1]),
+            (SYMBOL_CHARSET, b"ab", "αβ", &[0, 1]),
+            (SYMBOL_CHARSET, b"\x80a\0\x81b\xFF", "αβ", &[1, 4]),
         ] {
-            let text = super::bytes_into_utf8(bytes, charset);
-            let is_complete = bytes != b"a\x88";
+            let desc = format!("{charset:?} {bytes:?}");
 
-            assert_eq!(text, expected, "{charset:?}");
             assert_eq!(
-                charset.encoded_len(&text),
-                bytes.len() + usize::from(!is_complete),
-                "{charset:?}",
+                super::bytes_into_utf8(bytes, charset),
+                expected,
+                "{desc}"
             );
+            assert_eq!(charset.char_offsets(bytes), offsets, "{desc}");
+        }
+    }
+
+    #[test]
+    fn every_character_has_an_offset() {
+        use strum::IntoEnumIterator;
+
+        const BYTES: [u8; 9] =
+            [0x00, 0x30, 0x61, 0x7F, 0x80, 0x82, 0x88, 0xA0, 0xFF];
+
+        for charset in crate::parser::CharacterSet::iter() {
+            for i in 0..BYTES.len().pow(4) {
+                let bytes = [0, 1, 2, 3].map(|digit| {
+                    BYTES[i / BYTES.len().pow(digit) % BYTES.len()]
+                });
+                let text = super::bytes_into_utf8(&bytes, charset);
+                let offsets = charset.char_offsets(&bytes);
+
+                assert_eq!(
+                    offsets.len(),
+                    text.chars().count(),
+                    "{charset:?} {bytes:?}",
+                );
+
+                // The bytes of a character end where the next one begins.
+                let ends = offsets.iter().skip(1).copied().chain([bytes.len()]);
+                for ((start, end), c) in
+                    offsets.iter().zip(ends).zip(text.chars())
+                {
+                    let part =
+                        super::bytes_into_utf8(&bytes[*start..end], charset);
+
+                    assert!(
+                        part.chars().eq([c]),
+                        "{charset:?} {bytes:?}: {offsets:?}",
+                    );
+                }
+            }
         }
     }
 
