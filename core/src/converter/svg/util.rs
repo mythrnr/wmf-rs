@@ -4,6 +4,15 @@ pub fn css_color_from_color_ref(c: &crate::parser::ColorRef) -> String {
     format!("#{:02X}{:02X}{:02X}", c.red, c.green, c.blue)
 }
 
+/// Returns the width and the height of a DIB in pixels. The absolute value of
+/// `i32::MIN` does not fit into an `i32`, so it becomes `i32::MAX`.
+pub fn dib_size(header: &crate::parser::BitmapInfoHeader) -> (i32, i32) {
+    (
+        i32::try_from(header.width()).unwrap_or(i32::MAX),
+        i32::try_from(header.height()).unwrap_or(i32::MAX),
+    )
+}
+
 /// Rounds to hundredths, to keep the SVG small.
 pub fn round_to_hundredths(value: f32) -> f32 {
     // Adding zero turns -0 into 0.
@@ -276,6 +285,33 @@ impl Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::{BitmapInfoHeader, BitmapInfoHeaderInfo};
+
+    #[test]
+    fn dib_sizes_fit_into_an_i32() {
+        for (width, height, expected) in [
+            (3, 2, (3, 2)),
+            (-3, -2, (3, 2)),
+            (i32::MAX, -i32::MAX, (i32::MAX, i32::MAX)),
+            (i32::MIN, i32::MIN, (i32::MAX, i32::MAX)),
+        ] {
+            let header = BitmapInfoHeader::Info(BitmapInfoHeaderInfo {
+                header_size: BitmapInfoHeaderInfo::HEADER_SIZE,
+                width,
+                height,
+                planes: 1,
+                bit_count: crate::parser::BitCount::BI_BITCOUNT_5,
+                compression: crate::parser::Compression::BI_RGB,
+                image_size: 0,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                color_used: 0,
+                color_important: 0,
+            });
+
+            assert_eq!(dib_size(&header), expected, "{width}x{height}");
+        }
+    }
 
     #[test]
     fn font_names_and_decorations_are_joined() {

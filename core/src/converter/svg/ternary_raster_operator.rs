@@ -52,12 +52,7 @@ impl Source {
                 (i32::from(data.width), i32::from(data.height))
             }
             Source::DeviceIndependentBitmap(data) => {
-                let header = &data.dib_header_info;
-
-                (
-                    i32::try_from(header.width()).unwrap_or(i32::MAX),
-                    i32::try_from(header.height()).unwrap_or(i32::MAX),
-                )
+                crate::converter::svg::util::dib_size(&data.dib_header_info)
             }
         }
     }
