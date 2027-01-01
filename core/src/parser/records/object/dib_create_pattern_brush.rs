@@ -87,6 +87,10 @@ impl META_DIBCREATEPATTERNBRUSH {
 }
 
 impl META_DIBCREATEPATTERNBRUSH {
+    /// Returns the brush that this record defines.
+    ///
+    /// It is a `DIBPatternPT` for BS_PATTERN, too. `Pattern` holds a Bitmap16,
+    /// but the Target field of this record is a DIB for every style.
     pub fn create_brush(&self) -> crate::parser::Brush {
         crate::parser::Brush::DIBPatternPT {
             color_usage: Self::implied_color_usage(self.style)

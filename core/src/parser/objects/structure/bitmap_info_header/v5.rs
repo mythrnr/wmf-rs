@@ -110,6 +110,9 @@ pub struct BitmapInfoHeaderV5 {
     ///
     /// See the LogColorSpace and LogColorSpaceW Objects for details
     /// concerning a logical color space.
+    ///
+    /// The value can also be in the LogicalColorSpaceV5 Enumeration, which is
+    /// part of [`LogicalColorSpace`](crate::parser::LogicalColorSpace) here.
     pub color_space_type: crate::parser::LogicalColorSpace,
     /// Endpoints (36 bytes): A CIEXYZTriple Object that defines the CIE
     /// chromaticity x, y, and z coordinates of the three colors that

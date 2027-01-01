@@ -37,9 +37,9 @@ fn assert_variant<F>(
     );
 }
 
-/// Function pointer type used by the empty-payload coverage table.
-/// Hoisted to a `type` alias so clippy's `type_complexity` lint is
-/// happy without an `allow` attribute.
+/// Whether an escape is the expected variant. Written out in the tables of
+/// `empty_payload_variants_parse` and `payload_variants_parse`, the type would
+/// be too complex for clippy (`type_complexity`).
 type Check = fn(&META_ESCAPE) -> bool;
 
 /// The escape functions that can result in `META_ESCAPE::GENERIC`.

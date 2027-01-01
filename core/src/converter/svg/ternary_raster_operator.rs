@@ -232,8 +232,8 @@ impl TernaryRasterOperator {
                 Self::blended(self.pattern_rect(document), Self::BLEND_XOR)
             }
             TernaryRasterOperation::MERGECOPY => {
-                // P & S: overlay pattern on source with
-                // multiply blend (P * S approximates P & S)
+                // P & S: source over pattern with multiply
+                // blend (P * S approximates P & S)
                 self.source_with_pattern(document, Self::BLEND_AND, log_limit)?
             }
             TernaryRasterOperation::MERGEPAINT => {

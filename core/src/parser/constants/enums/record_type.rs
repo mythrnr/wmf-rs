@@ -1,5 +1,25 @@
 /// The RecordType Enumeration defines the types of records that can be used in
 /// WMF metafiles.
+///
+/// The high-order byte of the WMF record type values SHOULD be ignored for all
+/// record types except the following: (For most WMF record types, the
+/// high-order byte of the RecordFunction field signifies the minimum number of
+/// 16-bit parameters, ideally specified in the WMF record; however, the value
+/// is not reliable for that purpose.)
+///
+/// - META_BITBLT
+/// - META_DIBBITBLT
+/// - META_DIBSTRETCHBLT
+/// - META_POLYGON
+/// - META_POLYLINE
+/// - META_SETPALENTRIES
+/// - META_STRETCHBLT
+///
+/// The meanings of the high-order bytes of these record type fields are
+/// specified in the respective sections that define them.
+///
+/// A record type is not defined for the WMF header record, because only one can
+/// be present as the first record in the metafile.
 #[derive(
     Clone,
     Copy,
@@ -246,26 +266,6 @@ pub enum RecordType {
     /// This record defines a brush with specified style, color, and pattern.
     META_CREATEBRUSHINDIRECT = 0x02FC,
     /// This record defines a region.
-    ///
-    /// The high-order byte of the WMF record type values SHOULD be ignored for
-    /// all record types except the following: (For most WMF record types,
-    /// the high-order byte of the RecordFunction field signifies the minimum
-    /// number of 16-bit parameters, ideally specified in the WMF record;
-    /// however, the value is not reliable for that purpose.)
-    ///
-    /// - META_BITBLT
-    /// - META_DIBBITBLT
-    /// - META_DIBSTRETCHBLT
-    /// - META_POLYGON
-    /// - META_POLYLINE
-    /// - META_SETPALENTRIES
-    /// - META_STRETCHBLT
-    ///
-    /// The meanings of the high-order bytes of these record type fields are
-    /// specified in the respective sections that define them.
-    ///
-    /// A record type is not defined for the WMF header record, because only
-    /// one can be present as the first record in the metafile.
     META_CREATEREGION = 0x06FF,
 }
 
