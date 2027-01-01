@@ -128,9 +128,9 @@ impl SVGPlayer {
         for s in content.graphemes(true) {
             let offset = offsets.next().unwrap_or(start);
             cumulative_dx += dx
-                .get(start..offset)
-                .unwrap_or(&[])
                 .iter()
+                .take(offset)
+                .skip(start)
                 .map(|d| f32::from(*d))
                 .sum::<f32>();
             start = offset;

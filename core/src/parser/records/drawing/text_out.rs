@@ -91,13 +91,20 @@ impl META_TEXTOUT {
     ///
     /// # Returns
     ///
-    /// A UTF-8 string, in which bytes that are invalid in the character set
-    /// are replaced with U+FFFD. This does not fail.
+    /// The first `string_length` bytes as a UTF-8 string, or all bytes if
+    /// `string_length` is negative or greater than their number. Bytes that are
+    /// invalid in the character set are replaced with U+FFFD. This does not
+    /// fail.
     pub fn into_utf8(
         &self,
         charset: crate::parser::CharacterSet,
     ) -> Result<crate::imports::String, crate::parser::ParseError> {
-        Ok(crate::parser::bytes_into_utf8(&self.string, charset))
+        let string = usize::try_from(self.string_length)
+            .ok()
+            .and_then(|length| self.string.get(..length))
+            .unwrap_or(&self.string);
+
+        Ok(crate::parser::bytes_into_utf8(string, charset))
     }
 }
 
@@ -142,6 +149,36 @@ mod tests {
             assert_eq!(record.string, string);
             assert_eq!(record.y_start, y_start);
             assert_eq!(record.x_start, x_start);
+        }
+    }
+
+    #[test]
+    fn padding_is_not_decoded() {
+        for (string_length, string, expected) in [
+            (0, &b""[..], ""),
+            (2, b"Hi", "Hi"),
+            (3, b"ABC\0", "ABC"),
+            (3, b"ABC\xEE", "ABC"),
+            // `parse` returns no records like these two.
+            (-1, b"Hi", "Hi"),
+            (3, b"Hi", "Hi"),
+        ] {
+            let record = META_TEXTOUT {
+                record_size: crate::parser::RecordSize::from_raw(0),
+                record_function: 0,
+                string_length,
+                string: string.to_vec(),
+                y_start: 0,
+                x_start: 0,
+            };
+
+            assert_eq!(
+                record
+                    .into_utf8(crate::parser::CharacterSet::ANSI_CHARSET)
+                    .unwrap(),
+                expected,
+                "{string_length} {string:?}",
+            );
         }
     }
 }
