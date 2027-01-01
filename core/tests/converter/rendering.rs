@@ -1164,6 +1164,152 @@ fn brushes_are_combined_with_the_surface() {
     }
 }
 
+/// What is inside of a clipped element does not blend with the surface, so the
+/// blend mode has to be on the clipped element itself.
+#[test]
+fn clipped_bitmaps_blend_with_the_surface() {
+    use TernaryRasterOperation as Rop;
+
+    const AND: &str = r#"style="mix-blend-mode: multiply;""#;
+    const CLIP: &str = r#"clip-path="url(#clip3)""#;
+    const IMAGE: &str = r#"height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==""#;
+    const INVERTED: &str = r#"filter="url(#rop_inv1)""#;
+    const MIRRORED: &str = r#"preserveAspectRatio="none" transform="matrix(-1 0 0 1 100 0)" width="20" x="40" y="30""#;
+    const OR: &str = r#"style="mix-blend-mode: screen;""#;
+    const PLACE: &str = r#"width="20" x="40" y="30""#;
+    const STRETCHED: &str = r#"preserveAspectRatio="none""#;
+    const WHITE: &str = r#"filter="url(#rop_white2)""#;
+    const XOR: &str = r#"style="mix-blend-mode: difference;""#;
+
+    // Width, XDest
+    let upright = [20, 40];
+    let mirrored = [-20, 60];
+
+    for (operation, [width, x], expected) in [
+        (
+            Rop::SRCAND,
+            upright,
+            format!(
+                r#"<image {CLIP} {IMAGE} id="elem4" {STRETCHED} {AND} {PLACE}></image>"#
+            ),
+        ),
+        (
+            Rop::SRCAND,
+            mirrored,
+            format!(
+                r#"<g {CLIP} id="elem4" {AND}><image {IMAGE} {MIRRORED}></image></g>"#
+            ),
+        ),
+        (
+            Rop::MERGEPAINT,
+            mirrored,
+            format!(
+                r#"<g {CLIP} id="elem4" {OR}><image {INVERTED} {IMAGE} {MIRRORED}></image></g>"#
+            ),
+        ),
+        (
+            Rop::PATPAINT,
+            upright,
+            format!(
+                r##"<image {CLIP} {INVERTED} {IMAGE} id="elem4" {STRETCHED} {OR} {PLACE}></image><rect {CLIP} fill="#123456" height="10" id="elem4-1" {OR} {PLACE}></rect>"##
+            ),
+        ),
+        (
+            Rop::PATPAINT,
+            mirrored,
+            format!(
+                r##"<g {CLIP} id="elem4" {OR}><image {INVERTED} {IMAGE} {MIRRORED}></image></g><rect {CLIP} fill="#123456" height="10" id="elem4-1" {OR} {PLACE}></rect>"##
+            ),
+        ),
+        (
+            Rop::SRCERASE,
+            mirrored,
+            format!(
+                r##"<use {CLIP} {WHITE} href="#rop_src1" id="elem4" {XOR}></use><use {CLIP} href="#rop_src1" id="elem4-1" {AND}></use>"##
+            ),
+        ),
+        (
+            Rop::NOTSRCERASE,
+            mirrored,
+            format!(
+                r##"<use {CLIP} href="#rop_src1" id="elem4" {OR}></use><use {CLIP} {WHITE} href="#rop_src1" id="elem4-1" {XOR}></use>"##
+            ),
+        ),
+    ] {
+        let data = super::wmf(1, &[
+            create_brush(0, 0),
+            select(0),
+            // Bottom, Right, Top, Left
+            record(RecordType::META_INTERSECTCLIPRECT, &[38, 55, 32, 45]),
+            // YSrc, XSrc, Height, Width, YDest, XDest
+            raster(
+                RecordType::META_DIBBITBLT,
+                operation,
+                &[0, 0, 10, width, 30, x],
+                &dib(),
+            ),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.ends_with(&format!("</defs>{expected}</svg>")),
+            "{operation:?}, width {width}: {expected}: {svg}",
+        );
+    }
+}
+
+/// A viewer shows nothing for these bitmaps, so only elements that show the
+/// bitmap may change the surface.
+#[test]
+fn invisible_bitmaps_leave_the_surface() {
+    use TernaryRasterOperation as Rop;
+
+    // BitmapCoreHeader
+    let core = |width, height| {
+        let mut bytes = 12_u32.to_le_bytes().to_vec();
+        bytes.extend(words(&[width, height, 1, 24])); // Planes, BitCount
+        bytes.extend([0; 4]);
+        bytes
+    };
+    // BitmapInfoHeader
+    let info = |compression: u32| {
+        let mut bytes = 40_u32.to_le_bytes().to_vec();
+        bytes.extend(words(&[2, 0, 1, 0, 1, 0])); // Width, Height, Planes, BitCount
+        // Compression, ImageSize, XPelsPerMeter, YPelsPerMeter, ColorUsed,
+        // ColorImportant
+        for value in [compression, 4, 0, 0, 0, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 4]);
+        bytes
+    };
+
+    for (desc, bitmap) in [
+        ("no width", core(0, 1)),
+        ("no height", core(1, 0)),
+        ("BI_JPEG", info(4)),
+        ("BI_PNG", info(5)),
+    ] {
+        for operation in [Rop::SRCERASE, Rop::NOTSRCERASE] {
+            // YSrc, XSrc, Height, Width, YDest, XDest
+            let values = [0, 0, 10, 20, 30, 40];
+            let data = super::wmf(1, &[raster(
+                RecordType::META_DIBBITBLT,
+                operation,
+                &values,
+                &bitmap,
+            )]);
+            let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+                .expect("conversion failed");
+            let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+            assert!(!svg.contains("<rect "), "{operation:?}, {desc}: {svg}");
+        }
+    }
+}
+
 /// Where the brush paints nothing, the surface is not inverted either.
 #[test]
 fn null_brushes_leave_the_surface() {
@@ -1278,14 +1424,14 @@ fn raster_operations() {
             "SRCERASE",
             dib_bit_blt(Rop::SRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r##"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="rop_src0" preserveAspectRatio="none" width="20" x="40" y="30"></image><filter id="rop_white1"><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"></feColorMatrix></filter></defs><use filter="url(#rop_white1)" href="#rop_src0" id="elem3" style="mix-blend-mode: difference;"></use><use href="#rop_src0" id="elem3-1" style="mix-blend-mode: multiply;"></use></svg>"##,
             ),
         ),
         case(
             "NOTSRCERASE",
             dib_bit_blt(Rop::NOTSRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r##"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><image height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="rop_src0" preserveAspectRatio="none" width="20" x="40" y="30"></image><filter id="rop_white1"><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"></feColorMatrix></filter></defs><use href="#rop_src0" id="elem3" style="mix-blend-mode: screen;"></use><use filter="url(#rop_white1)" href="#rop_src0" id="elem3-1" style="mix-blend-mode: difference;"></use></svg>"##,
             ),
         ),
         case(
@@ -1320,7 +1466,7 @@ fn raster_operations() {
             "PATPAINT",
             dib_bit_blt(Rop::PATPAINT),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" id="elem3-1" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(

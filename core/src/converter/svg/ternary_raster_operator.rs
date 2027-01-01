@@ -100,6 +100,15 @@ impl TernaryRasterOperator {
 
     /// Blend a node with what is drawn below it
     fn blended(node: Node, blend_mode: &str) -> Node {
+        // `SVGPlayer::push_element` does not put a clip on a node with a
+        // transform, but on a group around it. That would keep the node from
+        // blending with what is below the group.
+        let node = if node.has_attribute("transform") {
+            Node::new("g").add(node)
+        } else {
+            node
+        };
+
         node.set_string("style", format!("mix-blend-mode: {blend_mode};"))
     }
 
@@ -152,31 +161,17 @@ impl TernaryRasterOperator {
         url_string(&document.define_with_id("rop_white", filter))
     }
 
-    /// Render inverted source composited with pattern, both
-    /// blended onto the destination. Used for operations like
-    /// PATPAINT (P | ~S | D).
-    fn inverted_source_with_pattern(
-        mut self,
-        document: &mut Document,
-        blend_mode: &str,
-        log_limit: &mut LogLimit,
-    ) -> Option<Node> {
-        let source = Self::blended(
-            self.source_image_inverted(document, log_limit)?,
-            blend_mode,
-        );
-        let pattern = Self::blended(self.pattern_rect(document), blend_mode);
-
-        Some(Node::new("g").add(source).add(pattern))
+    /// Make a node invert what is drawn below it where the node paints, with a
+    /// reference to the filter of `create_white_filter`
+    fn inversion(node: Node, white_filter: String) -> Node {
+        Self::blended(node.set_string("filter", white_filter), Self::BLEND_XOR)
     }
 
     /// Generate a rectangle that inverts what is drawn below it where the brush
     /// paints
     fn pattern_inversion(&self, document: &mut Document) -> Node {
         let filter = Self::create_white_filter(document);
-        let pattern = self.pattern_rect(document).set_string("filter", filter);
-
-        Self::blended(pattern, Self::BLEND_XOR)
+        Self::inversion(self.pattern_rect(document), filter)
     }
 
     /// Generate a rectangle filled with the pattern brush
@@ -232,32 +227,24 @@ impl TernaryRasterOperator {
                 Self::blended(self.source_image(log_limit)?, Self::BLEND_XOR)
             }
             TernaryRasterOperation::SRCERASE => {
-                // S & ~D: no exact SVG equivalent; render
-                // source as approximation
-                let image = self.source_image(log_limit)?;
+                // S & ~D
+                let source = self.source_use(document, log_limit)?;
+                let filter = Self::create_white_filter(document);
 
-                if log_limit.allow() {
-                    info!(
-                        "SRCERASE (S & ~D): approximated as source copy \
-                         (destination masking not available)",
-                    );
-                }
-
-                image
+                return Some(vec![
+                    Self::inversion(source.clone(), filter),
+                    Self::blended(source, Self::BLEND_AND),
+                ]);
             }
             TernaryRasterOperation::NOTSRCERASE => {
-                // ~(S | D): no exact SVG equivalent; render
-                // inverted source as approximation
-                let image = self.source_image_inverted(document, log_limit)?;
+                // ~(S | D)
+                let source = self.source_use(document, log_limit)?;
+                let filter = Self::create_white_filter(document);
 
-                if log_limit.allow() {
-                    info!(
-                        "NOTSRCERASE ~(S | D): approximated as inverted \
-                         source (destination not available)",
-                    );
-                }
-
-                image
+                return Some(vec![
+                    Self::blended(source.clone(), Self::BLEND_OR),
+                    Self::inversion(source, filter),
+                ]);
             }
             TernaryRasterOperation::DSTINVERT => {
                 // ~D: white rect + difference blend to
@@ -281,13 +268,13 @@ impl TernaryRasterOperator {
                 )
             }
             TernaryRasterOperation::PATPAINT => {
-                // P | ~S | D: combine inverted source and
-                // pattern, both screened onto destination
-                self.inverted_source_with_pattern(
-                    document,
-                    Self::BLEND_OR,
-                    log_limit,
-                )?
+                // P | ~S | D
+                let source = self.source_image_inverted(document, log_limit)?;
+
+                return Some(vec![
+                    Self::blended(source, Self::BLEND_OR),
+                    Self::blended(self.pattern_rect(document), Self::BLEND_OR),
+                ]);
             }
             TernaryRasterOperation::PN => self.pattern_rect_inverted(document),
             TernaryRasterOperation::DPA => {
@@ -414,6 +401,19 @@ impl TernaryRasterOperator {
     pub fn source_part(mut self, part: SourcePart) -> Self {
         self.source_part = part.into();
         self
+    }
+
+    /// Define the source bitmap as an image and return an element that shows
+    /// it, so that an operation can draw the bitmap twice
+    fn source_use(
+        &mut self,
+        document: &mut Document,
+        log_limit: &mut LogLimit,
+    ) -> Option<Node> {
+        let image = self.source_image(log_limit)?;
+        let id = document.define_with_id("rop_src", image);
+
+        Some(Node::new("use").set_string("href", format!("#{id}")))
     }
 
     /// Render source image composited with pattern using the
