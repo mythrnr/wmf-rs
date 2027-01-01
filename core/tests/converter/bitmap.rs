@@ -1488,7 +1488,7 @@ fn bitmap16_becomes_a_dib() {
         }
         .to_bmp();
 
-        // It gets slot 1, behind the palette.
+        // The brush gets slot 1, behind the palette.
         let brush = create_bitmap16_brush(&case.bitmap);
 
         for (name, records) in [

@@ -518,7 +518,14 @@ mod tests {
             // The colors for 8 bits are not known.
             assert_eq!(
                 DeviceIndependentBitmap::try_from(bitmap)
-                    .map(|dib| bit_count(dib.dib_header_info))
+                    .map(|dib| {
+                        assert_eq!(
+                            matches!(dib.colors, crate::parser::Colors::Null),
+                            bits_pixel > 8,
+                            "{desc}",
+                        );
+                        bit_count(dib.dib_header_info)
+                    })
                     .map_err(message),
                 if bits_pixel == 8 {
                     Err("not supported: bitmap with 8 bits per pixel without \
