@@ -234,7 +234,8 @@ pub enum META_ESCAPE {
         /// Points (24 bytes): An array of three PointL Objects that define the
         /// output parallelogram in 28.4 FIX device coordinates.
         points: [crate::parser::PointL; 3],
-        /// Data (variable): The PostScript data.
+        /// Data (variable): The PostScript data. If Size is larger than
+        /// ByteCount, this holds only the bytes that ByteCount includes.
         data: crate::imports::Vec<u8>,
     },
     /// The ENDDOC Record notifies the printer driver that the current print
