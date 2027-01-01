@@ -169,6 +169,28 @@ mod tests {
     }
 
     #[test]
+    fn parse_keeps_version_and_sizes() {
+        use crate::parser::MetafileVersion::{METAVERSION100, METAVERSION300};
+
+        for expected in [METAVERSION100, METAVERSION300] {
+            let data: crate::imports::Vec<u8> =
+                [0x0001, 9, expected as u16, 50, 60, 3, 0x1234, 0x5678, 0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+            let (header, _) = MetafileHeader::parse(&mut &data[..]).unwrap();
+            let MetafileHeader::StartsWithHeader(header) = header else {
+                panic!("expected StartsWithHeader, got {header:?}");
+            };
+
+            assert_eq!(header.version, expected);
+            assert_eq!(header.size_low, 50);
+            assert_eq!(header.size_high, 60);
+            assert_eq!(header.max_record, 0x5678_1234);
+        }
+    }
+
+    #[test]
     fn parse_keeps_number_of_members() {
         for expected in [0, 1, u16::MAX] {
             let data: crate::imports::Vec<u8> =

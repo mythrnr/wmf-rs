@@ -153,6 +153,33 @@ impl BitmapInfoHeaderInfo {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn parse_rejects_invalid_dimensions() {
+        for (width, height, expected) in [
+            (0_i32, 1_i32, "The width field must be positive"),
+            (-1, 1, "The width field must be positive"),
+            (1, 0, "The height field must not be zero"),
+        ] {
+            let mut data = crate::imports::Vec::new();
+            data.extend_from_slice(&width.to_le_bytes());
+            data.extend_from_slice(&height.to_le_bytes());
+            data.extend_from_slice(&1_u16.to_le_bytes()); // Planes
+            data.extend_from_slice(&24_u16.to_le_bytes()); // BitCount
+            data.extend_from_slice(&[0; 24]);
+            let err = super::BitmapInfoHeaderInfo::parse(&mut &data[..], 40)
+                .unwrap_err();
+
+            assert!(
+                matches!(
+                    &err,
+                    crate::parser::ParseError::UnexpectedPattern { cause }
+                        if cause == expected
+                ),
+                "{width}x{height}: {err:?}",
+            );
+        }
+    }
+
+    #[test]
     fn parse_rejects_undefined_values() {
         for (bit_count, compression) in [(0x0003_u16, 0_u32), (0x0018, 0x000E)]
         {

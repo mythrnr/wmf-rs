@@ -143,10 +143,12 @@ impl SourcePart {
 
     /// Returns whether a bitmap of the given size contains this part.
     pub fn is_within(&self, width: i32, height: i32) -> bool {
+        // Not `self.y + self.height`, which an `i32` cannot hold for a part
+        // below a bitmap whose height is `i32::MAX`.
         self.x >= 0
             && self.y >= 0
-            && self.x + self.width <= width
-            && self.y + self.height <= height
+            && self.x <= width - self.width
+            && self.y <= height - self.height
     }
 }
 
@@ -200,6 +202,25 @@ mod tests {
                 ),
                 "{desc}",
             );
+        }
+    }
+
+    #[test]
+    fn parts_end_within_the_largest_bitmap() {
+        const MAX: i32 = i32::MAX;
+
+        let corner = SourcePart::new(0, 0, 2, 2);
+
+        for (x, y, is_within) in [
+            (MAX - 2, MAX - 2, true),
+            (MAX - 1, MAX - 2, false),
+            (MAX, MAX - 2, false),
+            (MAX - 2, MAX - 1, false),
+            (MAX - 2, MAX, false),
+        ] {
+            let part = SourcePart { x, y, ..corner };
+
+            assert_eq!(part.is_within(MAX, MAX), is_within, "{part:?}");
         }
     }
 

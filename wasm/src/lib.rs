@@ -59,6 +59,9 @@ fn layer_config(level: &str) -> tracing_wasm::WASMLayerConfig {
 
 /// Sets the log level (only when the `tracing` feature is enabled).
 ///
+/// Only the first call has an effect, and only before the first call of
+/// `convertWmf2Svg`, which sets the level to "info" if none is set.
+///
 /// # Arguments
 ///
 /// - `level` - "trace", "debug", "info", "warn" or "error". An unknown level
