@@ -52,7 +52,7 @@ mod tests;
 /// The META_ESCAPE Record specifies extensions to WMF functionality that are
 /// not directly available through other records defined in the RecordType
 /// Enumeration. The MetafileEscapes Enumeration lists these extensions.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum META_ESCAPE {
     /// The ABORTDOC Record stops processing the current document and erases
     /// everything drawn since the last STARTDOC Record was processed.
@@ -1125,6 +1125,115 @@ impl META_ESCAPE {
         };
 
         Ok(record)
+    }
+}
+
+impl core::fmt::Debug for META_ESCAPE {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        macro_rules! debug_variants {
+            ($($variant:ident { $($field:ident),* $(; $data:ident)? })*) => {
+                match self {
+                    $(Self::$variant { $($field,)* $($data)? } => f
+                        .debug_struct(stringify!($variant))
+                        $(.field(stringify!($field), $field))*
+                        $(.field(
+                            stringify!($data),
+                            &crate::parser::DebugSize($data.len()),
+                        ))?
+                        .finish(),)*
+                }
+            };
+        }
+
+        debug_variants! {
+            ABORTDOC { record_size, record_function, byte_count }
+            BEGIN_PATH { record_size, record_function, byte_count }
+            CHECKJPEGFORMAT {
+                record_size, record_function, byte_count; jpeg_buffer
+            }
+            CHECKPNGFORMAT {
+                record_size, record_function, byte_count; png_buffer
+            }
+            CLIP_TO_PATH {
+                record_size, record_function, byte_count, clip_function,
+                reserved1
+            }
+            CLOSECHANNEL { record_size, record_function, byte_count }
+            DOWNLOADFACE { record_size, record_function, byte_count }
+            DOWNLOADHEADER { record_size, record_function, byte_count }
+            DRAWPATTERNRECT {
+                record_size, record_function, byte_count, position, size,
+                style, pattern
+            }
+            ENCAPSULATED_POSTSCRIPT {
+                record_size, record_function, byte_count, size, version,
+                points; data
+            }
+            ENDDOC { record_size, record_function, byte_count }
+            END_PATH { record_size, record_function, byte_count }
+            EPSPRINTING {
+                record_size, record_function, byte_count, set_eps_printing
+            }
+            EXTTEXTOUT { record_size, record_function, byte_count }
+            GENERIC {
+                record_size, record_function, escape_function, byte_count;
+                escape_data
+            }
+            GETCOLORTABLE {
+                record_size, record_function, byte_count, start;
+                color_table_buffer
+            }
+            GETDEVICEUNITS { record_size, record_function, byte_count }
+            GETEXTENDEDTEXTMETRICS { record_size, record_function, byte_count }
+            GETFACENAME { record_size, record_function, byte_count }
+            GETPAIRKERNTABLE { record_size, record_function, byte_count }
+            GETPHYSPAGESIZE { record_size, record_function, byte_count }
+            GETPRINTINGOFFSET { record_size, record_function, byte_count }
+            GETSCALINGFACTOR { record_size, record_function, byte_count }
+            GET_PS_FEATURESETTING {
+                record_size, record_function, byte_count, feature
+            }
+            METAFILE_DRIVER { record_size, record_function, byte_count }
+            META_ESCAPE_ENHANCED_METAFILE {
+                record_size, record_function, byte_count, comment_identifier,
+                comment_type, version, checksum, flags, comment_record_count,
+                current_record_size, remaining_bytes,
+                enhanced_metafile_data_size; enhanced_metafile_data
+            }
+            NEWFRAME { record_size, record_function, byte_count }
+            NEXTBAND { record_size, record_function, byte_count }
+            OPENCHANNEL { record_size, record_function, byte_count }
+            PASSTHROUGH { record_size, record_function, byte_count; data }
+            POSTSCRIPT_DATA { record_size, record_function, byte_count; data }
+            POSTSCRIPT_IDENTIFY {
+                record_size, record_function, byte_count; data
+            }
+            POSTSCRIPT_IGNORE { record_size, record_function, byte_count }
+            POSTSCRIPT_INJECTION {
+                record_size, record_function, byte_count; data
+            }
+            POSTSCRIPT_PASSTHROUGH {
+                record_size, record_function, byte_count; data
+            }
+            QUERYDIBSUPPORT { record_size, record_function, byte_count }
+            QUERYESCSUPPORT { record_size, record_function, byte_count, query }
+            SETCOLORTABLE {
+                record_size, record_function, byte_count; color_table
+            }
+            SETCOPYCOUNT {
+                record_size, record_function, byte_count, copy_count
+            }
+            SETLINECAP { record_size, record_function, byte_count, cap }
+            SETLINEJOIN { record_size, record_function, byte_count, join }
+            SETMITERLIMIT {
+                record_size, record_function, byte_count, miter_limit
+            }
+            SPCLPASSTHROUGH2 {
+                record_size, record_function, byte_count, reserved, size;
+                raw_data
+            }
+            STARTDOC { record_size, record_function, byte_count; doc_name }
+        }
     }
 }
 
