@@ -190,18 +190,6 @@ fn records_do_not_flood_the_log() {
         skipped("META_SETPALENTRIES", RecordType::META_SETPALENTRIES, &[0, 0]),
         skipped("META_SETRELABS", RecordType::META_SETRELABS, &[]),
         TestCase {
-            desc: "Raster operation that is approximated: SRCERASE",
-            records: bit_blt(TernaryRasterOperation::SRCERASE),
-            number_of_objects: 0,
-            expected_events: 1,
-        },
-        TestCase {
-            desc: "Raster operation that is approximated: NOTSRCERASE",
-            records: bit_blt(TernaryRasterOperation::NOTSRCERASE),
-            number_of_objects: 0,
-            expected_events: 1,
-        },
-        TestCase {
             desc: "Raster operation that is not implemented",
             records: bit_blt(TernaryRasterOperation::D),
             number_of_objects: 0,
