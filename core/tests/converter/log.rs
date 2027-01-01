@@ -170,6 +170,12 @@ fn records_do_not_flood_the_log() {
             // PATCOPY, Height, Width, YLeft, XLeft
             &[0x0021, 0x00F0, 0, 0, 0, 0],
         ),
+        skipped(
+            "META_PATBLT with an operation that needs a bitmap",
+            RecordType::META_PATBLT,
+            // SRCCOPY, Height, Width, YLeft, XLeft
+            &[0x0020, 0x00CC, 1, 1, 0, 0],
+        ),
         skipped("META_POLYGON without points", RecordType::META_POLYGON, &[0]),
         skipped("META_REALIZEPALETTE", RecordType::META_REALIZEPALETTE, &[]),
         skipped("META_RESIZEPALETTE", RecordType::META_RESIZEPALETTE, &[0]),

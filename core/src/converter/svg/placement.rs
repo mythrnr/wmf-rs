@@ -1,6 +1,6 @@
 use crate::{converter::svg::node::Node, imports::*, parser::PointS};
 
-/// Where a bitmap is drawn, in SVG units.
+/// Where a bitmap or a brush is drawn, in SVG units.
 #[derive(Clone, Debug)]
 pub struct Destination {
     bounds: crate::parser::Rect,
