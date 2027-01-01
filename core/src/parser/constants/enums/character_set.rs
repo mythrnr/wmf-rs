@@ -62,25 +62,85 @@ crate::parser::constants::impl_parser!(CharacterSet, u8);
 crate::parser::constants::impl_parser_with_default!(CharacterSet, u8);
 
 impl CharacterSet {
-    /// Returns how many bytes `text`, which was decoded with this character
-    /// set, had in the file.
-    pub(crate) fn encoded_len(self, text: &str) -> usize {
+    /// Returns where each character of the text that `bytes` are decoded into
+    /// begins. Bytes that have no character are left out.
+    pub(crate) fn char_offsets(
+        self,
+        bytes: &[u8],
+    ) -> crate::imports::Vec<usize> {
         match self {
-            // Always a single byte per character
-            Self::OEM_CHARSET | Self::SYMBOL_CHARSET => text.chars().count(),
             Self::JOHAB_CHARSET => {
-                text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
-            }
-            _ => {
-                let encoding = <&encoding_rs::Encoding>::from(self);
+                let mut offsets = crate::imports::Vec::new();
+                let mut offset = 0;
 
-                // Each of the characters between stands for an invalid byte.
-                text.split(char::REPLACEMENT_CHARACTER)
-                    .map(|valid| encoding.encode(valid).0.len() + 1)
-                    .sum::<usize>()
-                    - 1
+                while let Some(byte) = bytes.get(offset) {
+                    if *byte != 0 {
+                        offsets.push(offset);
+                    }
+
+                    offset += if byte.is_ascii() { 1 } else { 2 };
+                }
+
+                offsets
+            }
+            Self::OEM_CHARSET => Self::offsets_of(bytes, |byte| byte != 0),
+            Self::SYMBOL_CHARSET => Self::offsets_of(bytes, |byte| {
+                crate::parser::map_symbol_charset(byte).is_some()
+            }),
+            _ => self.decoded_char_offsets(bytes),
+        }
+    }
+
+    /// Like `char_offsets`, for the character sets that `encoding_rs` knows.
+    fn decoded_char_offsets(self, bytes: &[u8]) -> crate::imports::Vec<usize> {
+        // More than a decoder returns for a single byte.
+        const MAX_DECODED_LEN: usize = 32;
+
+        let mut decoder = <&encoding_rs::Encoding>::from(self)
+            .new_decoder_without_bom_handling();
+        let mut decoded =
+            crate::imports::String::with_capacity(MAX_DECODED_LEN);
+        let mut offsets = crate::imports::Vec::new();
+        let mut start = 0;
+
+        for (i, byte) in bytes.iter().enumerate() {
+            let is_last = i + 1 == bytes.len();
+            decoded.clear();
+            let _ = decoder.decode_to_string(&[*byte], &mut decoded, is_last);
+
+            // `byte` can complete several characters: only the first byte of an
+            // invalid one is replaced, and those behind it are decoded again.
+            // All but the last of these characters have one byte. Four codes of
+            // Big5 are a letter and a combining accent instead: the offset of
+            // the accent is within its code, but the accent is not placed on
+            // its own.
+            for c in decoded.chars() {
+                if c != '\0' {
+                    offsets.push(start);
+                }
+
+                start += 1;
+            }
+
+            if !decoded.is_empty() {
+                start = i + 1;
             }
         }
+
+        offsets
+    }
+
+    /// Like `char_offsets`, for character sets with one byte per character.
+    fn offsets_of(
+        bytes: &[u8],
+        has_char: impl Fn(u8) -> bool,
+    ) -> crate::imports::Vec<usize> {
+        bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| has_char(**byte))
+            .map(|(offset, _)| offset)
+            .collect()
     }
 }
 

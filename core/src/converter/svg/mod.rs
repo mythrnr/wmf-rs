@@ -92,19 +92,19 @@ impl SVGPlayer {
             .close()
     }
 
-    /// Adds `content` to `text`, which begins at `x`. `dx` holds the distances
-    /// between the characters in logical units, which are `scale` SVG units
-    /// wide.
+    /// Adds `content`, the text of `record` in the given character set, to
+    /// `text`, which begins at `x`. A logical unit is `scale` SVG units wide.
     fn add_text(
         mut text: Node,
         content: &str,
-        dx: &[i16],
+        record: &crate::parser::META_EXTTEXTOUT,
         charset: crate::parser::CharacterSet,
         x: f32,
         scale: f32,
     ) -> Node {
         use unicode_segmentation::UnicodeSegmentation;
 
+        let dx = &record.dx;
         if !Self::has_distances(dx) {
             return text.add(Node::new_text(content));
         }
@@ -116,43 +116,36 @@ impl SVGPlayer {
         // an absolute x coordinate to make positioning independent of the
         // renderer's advance.
         //
-        // Per the MS-WMF spec, the Dx array length equals StringLength
-        // (in bytes). With variable-length encodings such as SJIS, the
-        // advance for grapheme i lives at the byte index of grapheme i's
-        // first byte in the original byte sequence. Therefore re-encode
-        // each grapheme with the original charset to obtain its byte
-        // length, and use the running total as the index into dx.
-
-        // The offset of the grapheme's first byte in the original encoding.
+        // MS-WMF asks for one distance per character. In practice, these
+        // are the bytes of the string, so a grapheme is placed by the
+        // distances of all bytes before it. With DBCS such as Big5/SJIS, the
+        // advance of a character is split across both bytes (often a leading 0
+        // followed by the full width on the trail byte). Bytes without a
+        // character have a distance, too.
+        let mut offsets = charset.char_offsets(&record.string).into_iter();
         let mut start: usize = 0;
         let mut cumulative_dx: f32 = 0.0;
 
-        for (i, s) in content.graphemes(true).enumerate() {
+        for s in content.graphemes(true) {
+            let offset = offsets.next().unwrap_or(start);
+            cumulative_dx += dx
+                .get(start..offset)
+                .unwrap_or(&[])
+                .iter()
+                .map(|d| f32::from(*d))
+                .sum::<f32>();
+            start = offset;
+            // The other characters of the grapheme are not placed.
+            offsets.by_ref().take(s.chars().count() - 1).for_each(drop);
+
             let mut tspan = Node::new("tspan").add(Node::new_text(s));
 
-            if i > 0 {
+            if offset > 0 {
                 let abs_x = x + cumulative_dx * scale;
                 tspan = tspan.set("x", round_to_hundredths(abs_x));
             }
 
             text = text.add(tspan);
-
-            // The advance for a grapheme spans every byte it
-            // occupies in the original encoding, not just its lead
-            // byte. With DBCS such as Big5/SJIS, the per-character
-            // advance is split across both bytes (often a leading 0
-            // followed by the full width on the trail byte), so
-            // summing only the lead byte's entry collapses the next
-            // grapheme onto this one.
-            let len = charset.encoded_len(s);
-            let end = start.saturating_add(len);
-            cumulative_dx += dx
-                .get(start..end)
-                .unwrap_or(&[])
-                .iter()
-                .map(|d| f32::from(*d))
-                .sum::<f32>();
-            start = end;
         }
 
         text
@@ -1299,7 +1292,7 @@ impl crate::converter::Player for SVGPlayer {
         let mut text = Self::add_text(
             self.text_element(x, &point).set_string("text-anchor", text_anchor),
             &text_content,
-            &record.dx,
+            &record,
             font_charset,
             x,
             self.context_current.scale().0,
