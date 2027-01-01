@@ -57,14 +57,10 @@ impl Region {
             });
         }
 
-        if scan_count < 0 {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: format!(
-                    "scan_count must be non-negative, got {scan_count}",
-                )
-                .into(),
-            });
-        }
+        crate::parser::ParseError::expect_non_negative(
+            "scan_count",
+            scan_count,
+        )?;
 
         let mut a_scans = Vec::with_capacity(scan_count as usize);
 
@@ -106,6 +102,7 @@ mod tests {
                 0x0005,
                 0,
             ),
+            ("object_type is checked before scan_count", 0x0005, -1),
         ] {
             let mut data = Vec::new();
             data.extend_from_slice(&0_u16.to_le_bytes());
@@ -116,7 +113,20 @@ mod tests {
             data.extend_from_slice(&0_i16.to_le_bytes());
             data.extend_from_slice(&[0u8; 8]);
 
-            assert!(Region::parse(&mut &data[..]).is_err(), "{desc}");
+            let err = Region::parse(&mut &data[..]).unwrap_err();
+            let is_expected = if object_type == 0x0006 {
+                matches!(err, crate::parser::ParseError::FieldNegative {
+                    field: "scan_count",
+                    actual: -1,
+                })
+            } else {
+                matches!(
+                    err,
+                    crate::parser::ParseError::UnexpectedPattern { .. }
+                )
+            };
+
+            assert!(is_expected, "{desc}: {err:?}");
         }
     }
 
