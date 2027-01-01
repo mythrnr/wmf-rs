@@ -147,7 +147,7 @@ impl From<ReadError> for ParseError {
 }
 
 #[derive(Clone, Debug, snafu::prelude::Snafu)]
-#[snafu(display("failed to read buffer: {cause}"))]
+#[snafu(display("{cause}"))]
 pub struct ReadError {
     cause: crate::imports::String,
 }
@@ -804,14 +804,15 @@ mod tests {
             }
         }
 
-        assert_eq!(
-            super::read::<_, 4>(&mut &[0; 3][..]).unwrap_err().to_string(),
-            "failed to read buffer: expected 4 bytes read, but the data ended \
-             early (unexpected end of record or stream)",
-        );
-        assert_eq!(
-            super::read::<_, 4>(&mut BrokenReader).unwrap_err().to_string(),
-            "failed to read buffer: TimedOut",
-        );
+        for (result, expected) in [
+            (
+                super::read::<_, 4>(&mut &[0; 3][..]),
+                "expected 4 bytes read, but the data ended early (unexpected \
+                 end of record or stream)",
+            ),
+            (super::read::<_, 4>(&mut BrokenReader), "TimedOut"),
+        ] {
+            assert_eq!(result.unwrap_err().to_string(), expected);
+        }
     }
 }

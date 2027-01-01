@@ -145,10 +145,9 @@ fn ignored_escapes_are_skipped() {
         TestCase {
             desc: "Record that is longer than the file",
             last: beyond_the_end,
-            expected: Err("parse error: failed to read buffer: failed to \
-                           read buffer: expected 4096 bytes read, but the \
-                           data ended early (unexpected end of record or \
-                           stream)"),
+            expected: Err("parse error: failed to read buffer: expected 4096 \
+                           bytes read, but the data ended early (unexpected \
+                           end of record or stream)"),
         },
     ];
 
