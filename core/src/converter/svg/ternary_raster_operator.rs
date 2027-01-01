@@ -113,6 +113,18 @@ impl TernaryRasterOperator {
         self.destination.bounds().clone()
     }
 
+    /// Draws only `part` of the source bitmap, which has to be set before. If
+    /// the part reaches beyond the bitmap, the whole bitmap is drawn, and the
+    /// direction of the part does not count.
+    pub fn copied_part(self, part: SourcePart) -> Self {
+        let is_within = self.source.as_ref().is_some_and(|source| {
+            let (width, height) = source.size();
+            part.is_within(width, height)
+        });
+
+        if is_within { self.source_part(part) } else { self }
+    }
+
     /// Add a color-inversion SVG filter to definitions and return the
     /// reference to it
     fn create_invert_filter(document: &mut Document) -> String {

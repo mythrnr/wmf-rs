@@ -857,9 +857,19 @@ impl crate::converter::Player for SVGPlayer {
             self.bitmap_destination(*x_dest, *y_dest, *width, *height),
         );
         let operator = match record {
-            crate::parser::META_BITBLT::WithBitmap { target, .. } => {
-                operator.source_bitmap16(target)
-            }
+            crate::parser::META_BITBLT::WithBitmap {
+                target,
+                x_src,
+                y_src,
+                width,
+                height,
+                ..
+            } => operator.source_bitmap16(target).copied_part(SourcePart::new(
+                i32::from(x_src),
+                i32::from(y_src),
+                i32::from(width),
+                i32::from(height),
+            )),
             crate::parser::META_BITBLT::WithoutBitmap { .. } => operator,
         };
 
@@ -1058,9 +1068,22 @@ impl crate::converter::Player for SVGPlayer {
             self.bitmap_destination(*x_dest, *y_dest, *width, *height),
         );
         let operator = match record {
-            crate::parser::META_DIBBITBLT::WithBitmap { target, .. } => {
-                operator.source_bitmap(*target)
-            }
+            // Section 2.3.1.2 does not say which corner XSrc and YSrc define.
+            // For META_DIBSTRETCHBLT it is the upper left one, no matter how
+            // the rows are stored.
+            crate::parser::META_DIBBITBLT::WithBitmap {
+                target,
+                x_src,
+                y_src,
+                width,
+                height,
+                ..
+            } => operator.source_bitmap(*target).copied_part(SourcePart::new(
+                i32::from(x_src),
+                i32::from(y_src),
+                i32::from(width),
+                i32::from(height),
+            )),
             crate::parser::META_DIBBITBLT::WithoutBitmap { .. } => operator,
         };
 
