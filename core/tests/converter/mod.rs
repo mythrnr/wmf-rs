@@ -1,14 +1,19 @@
+#[cfg(feature = "svg")]
 mod bitmap;
+#[cfg(feature = "svg")]
 mod brush;
 mod escape;
+#[cfg(feature = "tracing")]
 mod log;
+#[cfg(feature = "svg")]
 mod object_table;
+#[cfg(feature = "svg")]
 mod output_size;
 mod record_size;
+#[cfg(feature = "svg")]
 mod record_type;
+#[cfg(feature = "svg")]
 mod rendering;
-
-use wmf_core::converter::ConvertError;
 
 /// Builds a minimal `META_HEADER` (memory metafile, version 3) so each
 /// test case can focus on the records that follow it.
@@ -188,6 +193,7 @@ fn rect_attributes(svg: &[u8], attribute: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "svg")]
 #[test]
 fn convert_to_svg_renders_records() {
     struct TestCase {
@@ -240,8 +246,11 @@ fn convert_to_svg_renders_records() {
     }
 }
 
+#[cfg(feature = "svg")]
 #[test]
 fn convert_to_svg_rejects_broken_input() {
+    use wmf_core::converter::ConvertError;
+
     struct TestCase {
         desc: &'static str,
         data: Vec<u8>,
@@ -331,6 +340,7 @@ fn convert_drives_custom_player() {
 
 /// An `SVGPlayer` shares palettes that can change. A `RefCell` would restrict
 /// that to one thread.
+#[cfg(feature = "svg")]
 #[test]
 fn svg_player_can_be_shared_between_threads() {
     fn assert_send_and_sync<T: Send + Sync>() {}

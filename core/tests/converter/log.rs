@@ -121,6 +121,7 @@ fn draw_with_palette_brush() -> Vec<u8> {
     .concat()
 }
 
+#[cfg(feature = "svg")]
 #[test]
 fn records_do_not_flood_the_log() {
     struct TestCase {

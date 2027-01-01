@@ -4,10 +4,13 @@
 //! # Usage
 //!
 //! ```no_run
+//! # #[cfg(feature = "svg")]
+//! # {
 //! let wmf_data = std::fs::read("input.wmf").expect("failed to read file");
 //!
 //! let svg = wmf_core::converter::convert_to_svg(wmf_data.as_slice())
 //!     .expect("failed to convert");
+//! # }
 //! ```
 //!
 //! Output formats other than SVG can be produced by implementing the
