@@ -365,7 +365,7 @@ impl From<(ColorRef, HatchStyle)> for Bitmap {
 }
 
 /// The colors that a DIB takes from a palette, as red, green and blue. An index
-/// without an entry in the palette has no color.
+/// has no color if the palette has no entry for it, or one without a color.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PaletteColors(Vec<Option<[u8; 3]>>);
 
@@ -447,34 +447,49 @@ impl PaletteColors {
     }
 }
 
-/// The colors of a Palette Object, as red, green and blue.
+/// The colors of a Palette Object. The bytes of an entry with a color are red,
+/// green, blue and 0.
 ///
 /// The object table and the device contexts share a palette, and
-/// META_SETPALENTRIES changes it for all of them. The colors are atomic because
-/// a `RefCell` would keep `SVGPlayer` from being shared between threads.
+/// META_SETPALENTRIES changes it for all of them. The entries are atomic
+/// because a `RefCell` would keep `SVGPlayer` from being shared between
+/// threads.
 #[derive(Debug)]
-pub struct SharedPalette(Vec<[core::sync::atomic::AtomicU8; 3]>);
+pub struct SharedPalette(Vec<core::sync::atomic::AtomicU32>);
 
 #[cfg(feature = "svg")]
 impl SharedPalette {
     pub fn new(palette: &crate::parser::Palette) -> Self {
         let entries = &palette.a_palette_entries;
-        let mut colors = Vec::new();
-        colors.resize_with(entries.len(), Default::default);
 
-        let palette = Self(colors);
-        palette.set_entries(0, entries);
-        palette
+        Self(entries.iter().map(|entry| Self::encode(entry).into()).collect())
     }
 }
 
 impl SharedPalette {
-    fn color(&self, index: usize) -> Option<[u8; 3]> {
-        let color = self.0.get(index)?;
+    /// Stands for an entry without a color.
+    #[cfg(feature = "svg")]
+    const NO_COLOR: u32 = u32::MAX;
 
-        Some(color.each_ref().map(|component| {
-            component.load(core::sync::atomic::Ordering::Relaxed)
-        }))
+    fn color(&self, index: usize) -> Option<[u8; 3]> {
+        let entry =
+            self.0.get(index)?.load(core::sync::atomic::Ordering::Relaxed);
+
+        match entry.to_le_bytes() {
+            [red, green, blue, 0] => Some([red, green, blue]),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "svg")]
+    fn encode(entry: &crate::parser::PaletteEntry) -> u32 {
+        match entry.values {
+            // Holds an index of a hardware palette, which is not known.
+            Some(crate::parser::PaletteEntryFlag::PC_EXPLICIT) => {
+                Self::NO_COLOR
+            }
+            _ => u32::from_le_bytes([entry.red, entry.green, entry.blue, 0]),
+        }
     }
 
     /// Replaces the entries from `start` on. A palette keeps its size, so
@@ -485,12 +500,11 @@ impl SharedPalette {
         start: u16,
         entries: &[crate::parser::PaletteEntry],
     ) {
-        for (color, entry) in self.0.iter().skip(start.into()).zip(entries) {
-            let components = [entry.red, entry.green, entry.blue];
-
-            for (component, value) in color.iter().zip(components) {
-                component.store(value, core::sync::atomic::Ordering::Relaxed);
-            }
+        for (current, entry) in self.0.iter().skip(start.into()).zip(entries) {
+            current.store(
+                Self::encode(entry),
+                core::sync::atomic::Ordering::Relaxed,
+            );
         }
     }
 }

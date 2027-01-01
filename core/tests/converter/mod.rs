@@ -135,11 +135,12 @@ fn draw() -> Vec<u8> {
 }
 
 /// A record that consists of a Palette Object, whose entries begin with red.
+/// The last byte of a color is its PaletteEntryFlag.
 fn palette_record(function: u16, start: u16, colors: &[[u8; 4]]) -> Vec<u8> {
     let count = u16::try_from(colors.len()).expect("too many colors");
     let mut params = [start.to_le_bytes(), count.to_le_bytes()].concat();
-    for [blue, green, red, _] in colors {
-        params.extend([*red, *green, *blue, 0]);
+    for [blue, green, red, flag] in colors {
+        params.extend([*red, *green, *blue, *flag]);
     }
 
     record_from_bytes(function, &params)
@@ -328,7 +329,8 @@ fn convert_drives_custom_player() {
     assert_eq!(output, b"custom output");
 }
 
-/// Palettes can change while they are shared, which must not take this away.
+/// An `SVGPlayer` shares palettes that can change. A `RefCell` would restrict
+/// that to one thread.
 #[test]
 fn svg_player_can_be_shared_between_threads() {
     fn assert_send_and_sync<T: Send + Sync>() {}

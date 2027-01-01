@@ -856,7 +856,7 @@ fn palette_indices_become_colors() {
     struct TestCase {
         desc: &'static str,
         color_usage: u16,
-        /// The color table of the file.
+        /// The color table in the WMF file.
         indices: Vec<u16>,
         /// The bitmap with the color table that is expected.
         dib: Dib,
@@ -959,8 +959,8 @@ fn palette_indices_become_colors() {
         },
     ];
 
-    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
     let mut pattern_copy = PATCOPY.to_le_bytes().to_vec();
+    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
     pattern_copy.extend(
         [0_u16, 0, 0, 10, 10, 0, 0].into_iter().flat_map(u16::to_le_bytes),
     );
@@ -972,7 +972,7 @@ fn palette_indices_become_colors() {
         dib.extend(case.indices.iter().flat_map(|index| index.to_le_bytes()));
         dib.extend(&case.dib.data);
 
-        // It gets slot 1, behind the palette.
+        // The brush gets slot 1, behind the palette.
         let brush = create_dib_brush(case.color_usage, &dib);
         let expected = case.dib.to_bmp();
 
@@ -1037,6 +1037,14 @@ fn palette_indices_become_colors_of_a_core_header() {
 fn dibs_use_the_selected_palette() {
     use super::set_palette_entries;
 
+    const PC_EXPLICIT: u8 = 0x02;
+    const PC_NOCOLLAPSE: u8 = 0x04;
+    const PC_RESERVED: u8 = 0x01;
+
+    // The index 0x0907 of a hardware palette in the place of red and green
+    let explicit = [0x00, 0x09, 0x07, PC_EXPLICIT];
+    let with_flag =
+        |[blue, green, red, _]: [u8; 4], flag| [blue, green, red, flag];
     let first = || create_palette(&[RED, GREEN]);
     let second = || create_palette(&[BLUE, super::WHITE]);
 
@@ -1110,6 +1118,45 @@ fn dibs_use_the_selected_palette() {
                 select_palette(0),
             ],
             [super::WHITE, GREEN],
+        ),
+        (
+            "Changes without entries",
+            vec![first(), select_palette(0), set_palette_entries(0, &[])],
+            [RED, GREEN],
+        ),
+        (
+            "Entries with a color and a flag",
+            vec![
+                create_palette(&[
+                    with_flag(RED, PC_RESERVED),
+                    with_flag(GREEN, PC_NOCOLLAPSE),
+                ]),
+                select_palette(0),
+            ],
+            [RED, GREEN],
+        ),
+        (
+            "Entry with an index of a hardware palette",
+            vec![create_palette(&[explicit, GREEN]), select_palette(0)],
+            [BLACK, GREEN],
+        ),
+        (
+            "Entry that is changed into an index of a hardware palette",
+            vec![
+                first(),
+                select_palette(0),
+                set_palette_entries(1, &[explicit]),
+            ],
+            [RED, BLACK],
+        ),
+        (
+            "Index of a hardware palette that is changed into a color",
+            vec![
+                create_palette(&[RED, explicit]),
+                select_palette(0),
+                set_palette_entries(1, &[with_flag(BLUE, PC_RESERVED)]),
+            ],
+            [RED, BLUE],
         ),
         (
             "Changes without a selected palette",

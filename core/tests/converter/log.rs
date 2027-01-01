@@ -203,6 +203,18 @@ fn records_do_not_flood_the_log() {
             expected_events: 0,
         },
         TestCase {
+            desc: "Bitmap with palette indexes of an entry without a color",
+            records: [
+                super::create_palette(&[[0, 0, 7, 0x02]]), // PC_EXPLICIT
+                super::select_palette(0),
+                set_dib_with_palette_indices(),
+                super::delete(0),
+            ]
+            .concat(),
+            number_of_objects: 1,
+            expected_events: 1,
+        },
+        TestCase {
             desc: "Pattern brush with palette indexes without a palette",
             records: draw_with_palette_brush(),
             number_of_objects: 1,
