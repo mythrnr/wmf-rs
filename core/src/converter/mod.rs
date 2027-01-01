@@ -1,4 +1,5 @@
 mod bitmap;
+mod log_limit;
 mod player;
 
 pub use self::{bitmap::Bitmap, player::*};
@@ -14,9 +15,6 @@ use crate::{
 
 #[cfg(feature = "svg")]
 mod graphics_object;
-
-#[cfg(feature = "svg")]
-mod log_limit;
 
 #[cfg(feature = "svg")]
 mod svg;
@@ -57,6 +55,8 @@ impl From<crate::converter::PlayError> for ConvertError {
 ///
 /// When the `svg` feature is enabled, [`convert_to_svg`] is a
 /// shorthand that renders with the built-in SVG player.
+///
+/// Records of an unknown type are skipped, and `player` does not see them.
 ///
 /// The size of a record is limited, but not the number of records. A caller
 /// that streams untrusted data has to limit its total length.
@@ -134,6 +134,7 @@ where
         let buf = &mut buffer;
 
         let (header, _) = crate::parser::MetafileHeader::parse(buf)?;
+        let mut log_limit = crate::converter::log_limit::LogLimit::default();
         let mut malformed_escapes = 0;
         let mut record_number = 0;
 
@@ -147,25 +148,23 @@ where
             let record_function: u16 =
                 crate::parser::read_field(buf, &mut record_size)?;
 
-            let Some(record_type) = RecordType::from_repr(record_function)
-            else {
-                debug!(
-                    record_function = %crate::parser::HexU16(record_function),
-                    "record_function is not match any RecordType",
-                );
-
-                return Err(ConvertError::ParseError {
-                    source: crate::parser::ParseError::UnexpectedEnumValue {
-                        cause: format!(
-                            "record_function `{record_function:#06X}` is not \
-                             match any RecordType"
-                        )
-                        .into(),
-                    },
-                });
-            };
-
             let buf = &mut RecordReader::new(buf, record_size);
+
+            let Some(record_type) =
+                RecordType::from_record_function(record_function)
+            else {
+                if log_limit.allow() {
+                    warn!(
+                        %record_number,
+                        record_function =
+                            %crate::parser::HexU16(record_function),
+                        "unknown record type, skipping the record",
+                    );
+                }
+
+                crate::parser::consume_remaining_bytes(buf, record_size)?;
+                continue;
+            };
 
             match record_type {
                 RecordType::META_BITBLT => {

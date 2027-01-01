@@ -126,13 +126,33 @@ mod tests {
     }
 
     #[test]
+    fn parse_keeps_number_of_members() {
+        for expected in [0, 1, u16::MAX] {
+            let data: crate::imports::Vec<u8> =
+                [0x0001, 9, 0x0300, 50, 0, 3, 20, 0, expected]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+            let (header, _) = MetafileHeader::parse(&mut &data[..]).unwrap();
+            let MetafileHeader::StartsWithHeader(header) = header else {
+                panic!("expected StartsWithHeader, got {header:?}");
+            };
+
+            assert_eq!(header.number_of_members, expected);
+        }
+    }
+
+    #[test]
     fn parse_rejects_invalid_data() {
         for (desc, data) in [
+            ("no data", &[][..]),
             (
-                "NumberOfMembers is not zero",
-                &[0x0001_u16, 9, 0x0300, 50, 0, 3, 20, 0, 1][..],
+                "undefined version",
+                &[0x0001_u16, 9, 0x0200, 50, 0, 3, 20, 0, 0][..],
             ),
-            ("no data", &[]),
+            ("NumberOfMembers is missing", &[
+                0x0001, 9, 0x0300, 50, 0, 3, 20, 0,
+            ]),
         ] {
             let data: crate::imports::Vec<u8> =
                 data.iter().flat_map(|v| v.to_le_bytes()).collect();

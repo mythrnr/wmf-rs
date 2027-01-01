@@ -5,6 +5,7 @@ mod log;
 mod object_table;
 mod output_size;
 mod record_size;
+mod record_type;
 mod rendering;
 
 use wmf_core::converter::ConvertError;
@@ -65,6 +66,8 @@ const META_EOF: u16 = 0x0000;
 const META_RECTANGLE: u16 = 0x041B;
 const META_SELECTOBJECT: u16 = 0x012D;
 const META_SETWINDOWEXT: u16 = 0x020C;
+/// MS-WMF defines no record with this low-order byte.
+const UNKNOWN: u16 = 0x0099;
 
 const BLUE: [i16; 2] = [0x0000, 0x00FF];
 const GREEN: [i16; 2] = [0x7F00, 0x0000];
@@ -220,8 +223,14 @@ fn convert_to_svg_rejects_broken_input() {
             },
         },
         TestCase {
-            desc: "Unknown record function",
-            data: wmf_binary(&[record(0x7FFF, &[]), record(META_EOF, &[])]),
+            desc: "Unknown record shorter than the declared size",
+            data: {
+                let mut data = wmf_header();
+                // Declares 5 words but provides no parameters.
+                data.extend_from_slice(&5_u32.to_le_bytes());
+                data.extend_from_slice(&UNKNOWN.to_le_bytes());
+                data
+            },
         },
         TestCase {
             desc: "Record payload shorter than the declared size",

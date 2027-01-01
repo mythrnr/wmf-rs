@@ -73,12 +73,6 @@ impl META_HEADER {
         let max_record = read_field(buf, &mut consumed_bytes)?;
         let number_of_members = read_field(buf, &mut consumed_bytes)?;
 
-        if number_of_members != 0x0000 {
-            return Err(crate::parser::ParseError::UnexpectedPattern {
-                cause: "The number_of_members field should be `0x0000`".into(),
-            });
-        }
-
         Ok((
             Self {
                 typ,

@@ -120,6 +120,12 @@ fn records_do_not_flood_the_log() {
             expected_events: 1,
         },
         TestCase {
+            desc: "Unknown record",
+            records: super::record(super::UNKNOWN, &[]),
+            number_of_objects: 0,
+            expected_events: 1,
+        },
+        TestCase {
             desc: "Reserved field of a color is not zero",
             records: record(RecordType::META_SETTEXTCOLOR, &[0, 0x0100]),
             number_of_objects: 0,
