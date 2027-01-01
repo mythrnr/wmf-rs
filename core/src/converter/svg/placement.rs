@@ -135,14 +135,18 @@ impl SourcePart {
     /// Returns whether this is less than a whole bitmap of the given size. What
     /// reaches beyond the bitmap is not a usable part.
     fn is_cut_from(&self, width: i32, height: i32) -> bool {
-        let is_within = self.x >= 0
-            && self.y >= 0
-            && self.width > 0
+        self.width > 0
             && self.height > 0
-            && self.x + self.width <= width
-            && self.y + self.height <= height;
+            && self.is_within(width, height)
+            && (self.width, self.height) != (width, height)
+    }
 
-        is_within && (self.width, self.height) != (width, height)
+    /// Returns whether a bitmap of the given size contains this part.
+    pub fn is_within(&self, width: i32, height: i32) -> bool {
+        self.x >= 0
+            && self.y >= 0
+            && self.x + self.width <= width
+            && self.y + self.height <= height
     }
 }
 
@@ -211,6 +215,8 @@ mod tests {
             ("Mirrored", SourcePart::new(3, 2, -2, -1), Some("1 1 2 1")),
             ("Whole", SourcePart::new(0, 0, 4, 2), None),
             ("Empty", SourcePart::new(1, 1, 0, 0), None),
+            ("Without a width", SourcePart::new(1, 1, 0, 1), None),
+            ("Without a height", SourcePart::new(1, 1, 1, 0), None),
             ("Beyond the right edge", SourcePart::new(3, 0, 2, 1), None),
             ("Beyond the upper edge", SourcePart::new(0, -1, 1, 2), None),
         ] {

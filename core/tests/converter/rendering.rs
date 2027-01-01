@@ -150,6 +150,33 @@ fn raster(
     record_from_bytes(record_type as u16, &params)
 }
 
+/// A DIB of 4x3 pixels with 24 bits per pixel. Its rows are stored from the top
+/// down if `height` is negative.
+fn dib_of_4x3(height: i32) -> Vec<u8> {
+    let mut bytes = 40_u32.to_le_bytes().to_vec(); // BitmapInfoHeader
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(height.to_le_bytes());
+    bytes.extend(words(&[1, 24])); // Planes, BitCount
+    bytes.resize(40 + 36, 0);
+    bytes
+}
+
+/// Converts a record that draws a bitmap. Returns the part of the bitmap that
+/// the SVG shows, or `None` if it shows the whole bitmap.
+fn drawn_part(record: Vec<u8>) -> Option<String> {
+    let data = super::wmf(0, &[record]);
+    let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+        .expect("conversion failed");
+    let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+    assert_eq!(svg.matches("<image").count(), 1, "{svg}");
+    assert!(!svg.contains("matrix("), "{svg}");
+
+    // The first viewBox is that of the document.
+    let (part, _) = svg.split("viewBox=\"").nth(2)?.split_once('"')?;
+    Some(part.to_owned())
+}
+
 fn dib_bit_blt(operation: TernaryRasterOperation) -> Vec<u8> {
     // YSrc, XSrc, Height, Width, YDest, XDest
     raster(
@@ -2222,6 +2249,134 @@ fn large_bounding_boxes_are_not_mirrored() {
 
     assert!(svg.contains(r#"viewBox="0 0 32767 20000""#), "{svg}");
     assert!(svg.contains(r#"width="1000" x="1000" y="500""#), "{svg}");
+}
+
+/// The source rectangle has the size of the destination. One that reaches
+/// beyond the bitmap, which has 4x3 pixels, stands for the whole bitmap.
+#[test]
+fn copies_cut_out_their_source_rectangle() {
+    // Type, Width, Height, WidthBytes, Planes and BitsPixel
+    let mut bitmap16 = words(&[0, 4, 3, 12, 0x1801]);
+    bitmap16.extend([0; 36]);
+
+    for (kind, record_type, bitmap) in [
+        ("BITBLT", RecordType::META_BITBLT, bitmap16),
+        ("DIBBITBLT, bottom-up", RecordType::META_DIBBITBLT, dib_of_4x3(3)),
+        ("DIBBITBLT, top-down", RecordType::META_DIBBITBLT, dib_of_4x3(-3)),
+    ] {
+        // YSrc, XSrc, Height, Width, and the part in the SVG
+        for (desc, source, expected) in [
+            ("Upper left corner", [0, 0, 1, 2], Some("0 0 2 1")),
+            ("Lower right corner", [1, 3, 2, 1], Some("3 1 1 2")),
+            ("Middle", [1, 1, 1, 2], Some("1 1 2 1")),
+            ("Whole width", [1, 0, 1, 4], Some("0 1 4 1")),
+            ("Negative width", [0, 4, 1, -2], Some("2 0 2 1")),
+            ("Negative height", [3, 0, -2, 1], Some("0 1 1 2")),
+            ("Whole bitmap", [0, 0, 3, 4], None),
+            ("Beyond the left edge", [0, -1, 1, 2], None),
+            ("Beyond the upper edge", [-1, 0, 2, 1], None),
+            ("Beyond the right edge", [0, 3, 1, 2], None),
+            ("Beyond the lower edge", [2, 0, 2, 1], None),
+            ("Larger than the bitmap", [0, 0, 30, 40], None),
+        ] {
+            let part = drawn_part(raster(
+                record_type,
+                TernaryRasterOperation::SRCCOPY,
+                &[&source[..], &[50, 50]].concat(), // YDest, XDest
+                &bitmap,
+            ));
+
+            assert_eq!(part.as_deref(), expected, "{kind}: {desc}");
+        }
+    }
+}
+
+/// The source and the destination of a copy have the same Width and Height, so
+/// the bitmap is mirrored only if an axis points to the left or upwards. A
+/// source rectangle that reaches beyond the bitmap, which has 4x3 pixels, has
+/// no direction.
+#[test]
+fn copies_follow_the_direction_of_their_source_rectangle() {
+    const DOWN: i16 = 100;
+    const UP: i16 = -100;
+    const MIRRORED_X: Option<&str> = Some("-1 0 0 1");
+    const MIRRORED_Y: Option<&str> = Some("1 0 0 -1");
+
+    // Type, Width, Height, WidthBytes, Planes and BitsPixel
+    let mut bitmap16 = words(&[0, 4, 3, 12, 0x1801]);
+    bitmap16.extend([0; 36]);
+
+    for (kind, record_type, bitmap) in [
+        ("BITBLT", RecordType::META_BITBLT, bitmap16),
+        ("DIBBITBLT", RecordType::META_DIBBITBLT, dib_of_4x3(3)),
+    ] {
+        // The height of the window, and YSrc, XSrc, Height, Width
+        for (desc, window_height, source, expected) in [
+            ("Whole bitmap", DOWN, [0, 0, 3, 4], None),
+            ("Negative width", DOWN, [0, 4, 3, -4], None),
+            ("Negative height", DOWN, [3, 0, -3, 4], None),
+            ("Beyond the left edge", DOWN, [0, 0, 3, -4], MIRRORED_X),
+            ("Beyond the upper edge", DOWN, [0, 0, -3, 4], MIRRORED_Y),
+            ("Whole bitmap, y axis up", UP, [0, 0, 3, 4], MIRRORED_Y),
+            ("Negative height, y axis up", UP, [3, 0, -3, 4], MIRRORED_Y),
+            ("Part, y axis up", UP, [3, 0, -2, 1], MIRRORED_Y),
+            ("Beyond the upper edge, y axis up", UP, [0, 0, -3, 4], None),
+            ("Larger than the bitmap, y axis up", UP, [0, 0, -30, 40], None),
+        ] {
+            let data = super::wmf(0, &[
+                record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
+                record(RecordType::META_SETWINDOWEXT, &[window_height, 100]),
+                record(RecordType::META_SETVIEWPORTEXT, &[100, 100]),
+                raster(
+                    record_type,
+                    TernaryRasterOperation::SRCCOPY,
+                    &[&source[..], &[50, 50]].concat(), // YDest, XDest
+                    &bitmap,
+                ),
+            ]);
+            let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+                .expect("conversion failed");
+            let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+            let scale =
+                svg.split_once("matrix(").and_then(|(_, rest)| rest.get(..8));
+
+            assert_eq!(scale, expected, "{kind}: {desc}: {svg}");
+        }
+    }
+}
+
+/// META_SETDIBTODEV and META_STRETCHDIB count the rows from the lower edge of
+/// a bitmap that is stored from the bottom up.
+#[test]
+fn source_rectangles_follow_the_order_of_the_rows() {
+    let mut core_dib = 12_u32.to_le_bytes().to_vec(); // BitmapCoreHeader
+    core_dib.extend(words(&[4, 3, 1, 24])); // Width, Height, Planes, BitCount
+    core_dib.extend([0; 36]);
+
+    for (desc, dib, expected) in [
+        ("BitmapCoreHeader", core_dib, "1 2 2 1"),
+        ("Bottom-up", dib_of_4x3(3), "1 2 2 1"),
+        ("Top-down", dib_of_4x3(-3), "1 0 2 1"),
+    ] {
+        // ColorUsage, ScanCount, StartScan, yDib, xDib, Height, Width, yDest,
+        // xDest
+        let mut params = words(&[0, 3, 0, 0, 1, 1, 2, 50, 50]);
+        params.extend(&dib);
+        let set_dib_to_dev =
+            record_from_bytes(RecordType::META_SETDIBTODEV as u16, &params);
+        let stretch_dib = raster(
+            RecordType::META_STRETCHDIB,
+            TernaryRasterOperation::SRCCOPY,
+            // ColorUsage, SrcHeight, SrcWidth, YSrc, XSrc, DestHeight,
+            // DestWidth, yDst, xDst
+            &[0, 1, 2, 0, 1, 10, 20, 50, 50],
+            &dib,
+        );
+
+        for record in [set_dib_to_dev, stretch_dib] {
+            assert_eq!(drawn_part(record).as_deref(), Some(expected), "{desc}");
+        }
+    }
 }
 
 /// The bitmaps have 2x1 pixels and are drawn to 20x10 logical units.
