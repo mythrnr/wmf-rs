@@ -2667,6 +2667,31 @@ fn texts_extend_the_view_box_only_without_an_extent() {
     }
 }
 
+/// The text fills (60, 50)-(80, 70).
+#[test]
+fn opaque_rectangles_extend_the_view_box() {
+    for (options, expected) in
+        [(ETO_OPAQUE, "-10 -20 160 110"), (ETO_CLIPPED, "0 0 80 70")]
+    {
+        // Y, X, StringLength, fwOpts, Rectangle
+        let mut params = words(&[50, 60, 2, options, -10, -20, 150, 90]);
+        params.extend(b"ab");
+        let data = super::wmf(1, &[
+            create_font(&FONT),
+            select(0),
+            record_from_bytes(RecordType::META_EXTTEXTOUT as u16, &params),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert!(
+            svg.contains(&format!(r#"viewBox="{expected}""#)),
+            "{options}: {svg}",
+        );
+    }
+}
+
 /// The clip must not turn with the text.
 #[test]
 fn rotated_text_is_clipped_in_a_group() {
