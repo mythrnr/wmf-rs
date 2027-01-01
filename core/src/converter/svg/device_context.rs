@@ -253,10 +253,13 @@ impl DeviceContext {
         }
     }
 
-    /// Returns the colors that bitmaps can refer to.
+    /// Returns the colors that brushes and bitmaps can refer to.
     pub fn context_colors(&self) -> crate::converter::ContextColors {
+        let is_opaque = self.bk_mode == crate::parser::MixMode::OPAQUE;
+
         crate::converter::ContextColors {
             background: self.text_bk_color.clone(),
+            hatch_background: is_opaque.then(|| self.text_bk_color.clone()),
             palette: self.object_selected.palette.clone(),
             text: self.text_color.clone(),
         }

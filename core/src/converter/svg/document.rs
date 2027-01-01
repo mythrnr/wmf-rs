@@ -9,7 +9,7 @@ use crate::{
         },
     },
     imports::*,
-    parser::Brush,
+    parser::{Brush, ColorRef},
 };
 
 /// The SVG document while it is being drawn.
@@ -20,11 +20,10 @@ pub struct Document {
     definitions: String,
     definition_count: usize,
     elements: String,
-    /// The fills of the brushes that have a pattern. The key consists of the
-    /// address of the brush and the colors that its bitmap takes from the
-    /// device context. The weak reference keeps the address from being used
-    /// again for another brush, without keeping the bitmap.
-    fills: BTreeMap<(usize, Option<BitmapColors>), (Weak<Brush>, String)>,
+    /// The fills of the brushes that have a pattern. The weak reference keeps
+    /// the address in the key from being used again for another brush, without
+    /// keeping the bitmap.
+    fills: BTreeMap<FillKey, (Weak<Brush>, String)>,
     /// The frames of the regions, by the reference to their outline and by
     /// their size.
     frames: BTreeMap<String, BTreeMap<FrameSize, String>>,
@@ -214,8 +213,8 @@ impl Document {
     /// Returns the value of the `fill` attribute that paints with `brush`.
     ///
     /// A pattern can embed a large bitmap, so it is only defined again if the
-    /// bitmap takes other colors from `context_colors`, no matter how often the
-    /// brush is used. A brush whose bitmap cannot be drawn paints nothing.
+    /// brush takes other colors from `context_colors`, no matter how often it
+    /// is used. A brush whose bitmap cannot be drawn paints nothing.
     ///
     /// Only call this for an element that is added to the document, because
     /// adding it checks the size.
@@ -234,13 +233,26 @@ impl Document {
             }
             _ => None,
         };
-        let key = (Arc::as_ptr(brush).addr(), colors);
+        let hatch_background = match brush.as_ref() {
+            Brush::Hatched { .. } => context_colors.hatch_background.as_ref(),
+            _ => None,
+        };
+        let key = FillKey {
+            brush: Arc::as_ptr(brush).addr(),
+            colors,
+            hatch_background: hatch_background
+                .map(|color| [color.red, color.green, color.blue]),
+        };
         if let Some((_, fill)) = self.fills.get(&key) {
             return fill.clone();
         }
 
-        let colors = key.1.as_ref();
-        let fill = match Fill::try_from((brush.as_ref(), colors)) {
+        let colors = key.colors.as_ref();
+        let fill = match Fill::try_from((
+            brush.as_ref(),
+            colors,
+            hatch_background,
+        )) {
             Ok(Fill::Pattern { pattern }) => {
                 if let Some(colors) = colors {
                     colors.warn_if_incomplete(&mut self.log_limit);
@@ -364,11 +376,15 @@ impl Fill {
     }
 }
 
-impl TryFrom<(&Brush, Option<&BitmapColors>)> for Fill {
+impl TryFrom<(&Brush, Option<&BitmapColors>, Option<&ColorRef>)> for Fill {
     type Error = crate::parser::ParseError;
 
     fn try_from(
-        (brush, colors): (&Brush, Option<&BitmapColors>),
+        (brush, colors, hatch_background): (
+            &Brush,
+            Option<&BitmapColors>,
+            Option<&ColorRef>,
+        ),
     ) -> Result<Self, Self::Error> {
         let fill = match brush {
             Brush::DIBPatternPT { brush_hatch, .. } => {
@@ -390,33 +406,59 @@ impl TryFrom<(&Brush, Option<&BitmapColors>)> for Fill {
                 // The pattern cuts off what is outside of its tile. Lines
                 // along an edge are half a unit away from it, and diagonal
                 // ones reach beyond the corners, also from the tiles beside.
-                const FALLING: &str =
-                    "M -1 -1 L 11 11 M -1 9 L 1 11 M 9 -1 L 11 1";
-                const HORIZONTAL: &str = "M 0 0.5 L 10 0.5";
-                const RISING: &str =
-                    "M -1 11 L 11 -1 M -1 1 L 1 -1 M 9 11 L 11 9";
-                const VERTICAL: &str = "M 0.5 0 L 0.5 10";
+                macro_rules! falling {
+                    () => {
+                        "M -1 -1 L 11 11 M -1 9 L 1 11 M 9 -1 L 11 1"
+                    };
+                }
+                macro_rules! horizontal {
+                    () => {
+                        "M 0 0.5 L 10 0.5"
+                    };
+                }
+                macro_rules! rising {
+                    () => {
+                        "M -1 11 L 11 -1 M -1 1 L 1 -1 M 9 11 L 11 9"
+                    };
+                }
+                macro_rules! vertical {
+                    () => {
+                        "M 0.5 0 L 0.5 10"
+                    };
+                }
 
-                let data: Cow<'static, str> = match brush_hatch {
-                    crate::parser::HatchStyle::HS_HORIZONTAL => {
-                        HORIZONTAL.into()
-                    }
-                    crate::parser::HatchStyle::HS_VERTICAL => VERTICAL.into(),
-                    crate::parser::HatchStyle::HS_FDIAGONAL => FALLING.into(),
-                    crate::parser::HatchStyle::HS_BDIAGONAL => RISING.into(),
+                let data = match brush_hatch {
+                    crate::parser::HatchStyle::HS_HORIZONTAL => horizontal!(),
+                    crate::parser::HatchStyle::HS_VERTICAL => vertical!(),
+                    crate::parser::HatchStyle::HS_FDIAGONAL => falling!(),
+                    crate::parser::HatchStyle::HS_BDIAGONAL => rising!(),
                     crate::parser::HatchStyle::HS_CROSS => {
-                        format!("{HORIZONTAL} {VERTICAL}").into()
+                        concat!(horizontal!(), " ", vertical!())
                     }
                     crate::parser::HatchStyle::HS_DIAGCROSS => {
-                        format!("{FALLING} {RISING}").into()
+                        concat!(falling!(), " ", rising!())
                     }
                 };
 
                 let path = Node::new("path")
                     .set_string("stroke", css_color_from_color_ref(color_ref))
                     .set_string("d", data);
+                let content = match hatch_background {
+                    Some(color) => {
+                        let background = Node::new("rect")
+                            .set_string("width", SIZE)
+                            .set_string("height", SIZE)
+                            .set_string(
+                                "fill",
+                                css_color_from_color_ref(color),
+                            );
 
-                Fill::Pattern { pattern: Self::pattern(SIZE, SIZE, path) }
+                        Node::new("g").add(background).add(path)
+                    }
+                    None => path,
+                };
+
+                Fill::Pattern { pattern: Self::pattern(SIZE, SIZE, content) }
             }
             Brush::Pattern { brush_hatch } => Fill::Pattern {
                 pattern: Self::image_pattern(
@@ -436,6 +478,18 @@ impl TryFrom<(&Brush, Option<&BitmapColors>)> for Fill {
 
         Ok(fill)
     }
+}
+
+/// What the pattern of a brush depends on
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct FillKey {
+    /// The address of the brush
+    brush: usize,
+    /// The colors that the bitmap of the brush takes from the device context
+    colors: Option<BitmapColors>,
+    /// The color that fills the gaps of a hatched brush, as red, green and
+    /// blue
+    hatch_background: Option<[u8; 3]>,
 }
 
 #[cfg(test)]
