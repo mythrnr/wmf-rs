@@ -2345,6 +2345,40 @@ fn copies_follow_the_direction_of_their_source_rectangle() {
     }
 }
 
+/// META_SETDIBTODEV and META_STRETCHDIB count the rows from the lower edge of
+/// a bitmap that is stored from the bottom up.
+#[test]
+fn source_rectangles_follow_the_order_of_the_rows() {
+    let mut core_dib = 12_u32.to_le_bytes().to_vec(); // BitmapCoreHeader
+    core_dib.extend(words(&[4, 3, 1, 24])); // Width, Height, Planes, BitCount
+    core_dib.extend([0; 36]);
+
+    for (desc, dib, expected) in [
+        ("BitmapCoreHeader", core_dib, "1 2 2 1"),
+        ("Bottom-up", dib_of_4x3(3), "1 2 2 1"),
+        ("Top-down", dib_of_4x3(-3), "1 0 2 1"),
+    ] {
+        // ColorUsage, ScanCount, StartScan, yDib, xDib, Height, Width, yDest,
+        // xDest
+        let mut params = words(&[0, 3, 0, 0, 1, 1, 2, 50, 50]);
+        params.extend(&dib);
+        let set_dib_to_dev =
+            record_from_bytes(RecordType::META_SETDIBTODEV as u16, &params);
+        let stretch_dib = raster(
+            RecordType::META_STRETCHDIB,
+            TernaryRasterOperation::SRCCOPY,
+            // ColorUsage, SrcHeight, SrcWidth, YSrc, XSrc, DestHeight,
+            // DestWidth, yDst, xDst
+            &[0, 1, 2, 0, 1, 10, 20, 50, 50],
+            &dib,
+        );
+
+        for record in [set_dib_to_dev, stretch_dib] {
+            assert_eq!(drawn_part(record).as_deref(), Some(expected), "{desc}");
+        }
+    }
+}
+
 /// The bitmaps have 2x1 pixels and are drawn to 20x10 logical units.
 #[test]
 fn bitmaps_follow_the_mapping() {
