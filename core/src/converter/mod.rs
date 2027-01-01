@@ -56,13 +56,16 @@ impl From<crate::converter::PlayError> for ConvertError {
 /// [`WMFConverter::new`] + [`WMFConverter::run`] two-step dance for the
 /// common one-shot case.
 ///
-/// When the `svg` feature is enabled, [`convert_to_svg`] is a
-/// shorthand that renders with the built-in SVG player.
-///
 /// Records of an unknown type are skipped, and `player` does not see them.
 ///
 /// The size of a record is limited, but not the number of records. A caller
 /// that streams untrusted data has to limit its total length.
+#[cfg_attr(
+    feature = "svg",
+    doc = "",
+    doc = "When the `svg` feature is enabled, [`convert_to_svg`] is a \
+           shorthand that renders with the built-in SVG player."
+)]
 pub fn convert<B, P>(buffer: B, player: P) -> Result<Vec<u8>, ConvertError>
 where
     B: crate::Read,
