@@ -114,10 +114,9 @@ impl META_EXTTEXTOUT {
 
         let mut dx = vec![];
 
-        // The Dx array has one entry per character, not per byte.
-        // For multi-byte character sets, the number of characters
-        // can be less than string_length. Read based on remaining
-        // record bytes, but cap at string_length to avoid excessive
+        // MS-WMF asks for one entry per character, but in practice, files have
+        // one per byte of the string. Neither number exceeds string_length,
+        // so read what the record holds up to that limit. It avoids excessive
         // allocation from corrupted record sizes.
         if record_size.remaining() {
             let dx_count = core::cmp::min(
