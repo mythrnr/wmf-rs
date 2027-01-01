@@ -120,8 +120,7 @@ where
     P: crate::converter::Player,
 {
     /// Each malformed META_ESCAPE record is logged, and the smallest one has 6
-    /// bytes, so without a limit a file could flood the log. Real files have
-    /// been seen with more than 100 of them.
+    /// bytes, so without a limit a file could flood the log.
     const MAX_MALFORMED_ESCAPES: usize = 1000;
 
     #[cfg_attr(feature = "tracing", tracing::instrument(
