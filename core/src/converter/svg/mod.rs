@@ -236,13 +236,13 @@ impl SVGPlayer {
         point
     }
 
-    /// Returns the position and the size of `rect`, given in logical
-    /// coordinates, in SVG units.
-    fn convert_rect(&mut self, rect: &Rect) -> (i16, i16, i32, i32) {
-        let p1 = self.convert_point(rect.left, rect.top);
-        let p2 = self.convert_point(rect.right, rect.bottom);
+    /// Returns `rect`, given in logical coordinates, in SVG units, and makes
+    /// sure that it is visible.
+    fn convert_rect(&mut self, rect: &Rect) -> Rect {
+        let rect = self.context_current.rect_to_absolute_rect(rect);
 
-        Self::normalized_rect(&p1, &p2)
+        self.extend_window_by(&rect);
+        rect
     }
 
     /// Returns the part of `dib` that begins at (`x`, `y`). The origin of a
@@ -262,7 +262,7 @@ impl SVGPlayer {
             return SourcePart::new(x, y, width, height);
         }
 
-        let bitmap_height = i32::try_from(header.height()).unwrap_or(i32::MAX);
+        let (_, bitmap_height) = crate::converter::svg::util::dib_size(header);
         SourcePart::from_lower_left(x, y, width, height, bitmap_height)
     }
 
@@ -388,17 +388,6 @@ impl SVGPlayer {
             .into_iter()
             .find(|a| mode & (*a as u16) == *a as u16)
             .unwrap_or(TextAlignmentMode::TA_LEFT)
-    }
-
-    /// Returns the position and the size of the rectangle between two corners,
-    /// which can be any because the axes may be inverted.
-    fn normalized_rect(p1: &PointS, p2: &PointS) -> (i16, i16, i32, i32) {
-        (
-            p1.x.min(p2.x),
-            p1.y.min(p2.y),
-            (i32::from(p2.x) - i32::from(p1.x)).abs(),
-            (i32::from(p2.y) - i32::from(p1.y)).abs(),
-        )
     }
 
     #[inline]
@@ -598,9 +587,7 @@ impl SVGPlayer {
         }
 
         if let Some(opaque) = opaque {
-            let opaque = self.context_current.rect_to_absolute_rect(opaque);
-            self.extend_window_by(&opaque);
-
+            let opaque = self.convert_rect(opaque);
             let fill =
                 css_color_from_color_ref(&self.context_current.text_bk_color);
             element = Node::new("g")
@@ -1711,7 +1698,7 @@ impl crate::converter::Player for SVGPlayer {
 
         let fill = self.resolve_fill();
         let fill_rule = self.context_current.poly_fill_rule();
-        let (x, y, width, height) = self.convert_rect(&Rect {
+        let bounds = self.convert_rect(&Rect {
             left: record.x_left,
             top: record.y_left,
             right: record.x_left.saturating_add(record.width),
@@ -1722,10 +1709,7 @@ impl crate::converter::Player for SVGPlayer {
             .set_string("fill", fill)
             .set_string("fill-rule", fill_rule)
             .set_string("stroke", "none")
-            .set("x", x)
-            .set("y", y)
-            .set("height", height)
-            .set("width", width);
+            .set_rect(&bounds);
 
         self.push_element(record_number, rect)?;
 
@@ -1939,19 +1923,13 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_RECTANGLE,
     ) -> Result<Self, PlayError> {
-        let rect = self.filled_shape("rect");
-        let (x, y, width, height) = self.convert_rect(&Rect {
+        let bounds = self.convert_rect(&Rect {
             left: record.left_rect,
             top: record.top_rect,
             right: record.right_rect,
             bottom: record.bottom_rect,
         });
-
-        let rect = rect
-            .set("x", x)
-            .set("y", y)
-            .set("height", height)
-            .set("width", width);
+        let rect = self.filled_shape("rect").set_rect(&bounds);
 
         self.push_element(record_number, rect)?;
 
@@ -2037,12 +2015,14 @@ impl crate::converter::Player for SVGPlayer {
         record_number: usize,
         record: crate::parser::META_ROUNDRECT,
     ) -> Result<Self, PlayError> {
-        let (x, y, width, height) = self.convert_rect(&Rect {
+        let bounds = self.convert_rect(&Rect {
             left: record.left_rect,
             top: record.top_rect,
             right: record.right_rect,
             bottom: record.bottom_rect,
         });
+        let width = i32::from(bounds.right) - i32::from(bounds.left);
+        let height = i32::from(bounds.bottom) - i32::from(bounds.top);
 
         if width == 0 || height == 0 {
             if self.log_limit.allow() {
@@ -2060,10 +2040,7 @@ impl crate::converter::Player for SVGPlayer {
         let (scale_x, scale_y) = self.context_current.scale();
         let rect = self
             .filled_shape("rect")
-            .set("x", x)
-            .set("y", y)
-            .set("height", height)
-            .set("width", width)
+            .set_rect(&bounds)
             .set("rx", f32::from(record.width).abs() * scale_x / 2.0)
             .set("ry", f32::from(record.height).abs() * scale_y / 2.0);
 

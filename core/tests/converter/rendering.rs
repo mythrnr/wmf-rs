@@ -432,6 +432,13 @@ fn shapes() {
             ),
         ),
         case(
+            "Rounded rectangle without a height",
+            vec![record(RecordType::META_ROUNDRECT, &[6, 8, 20, 100, 20, 10])],
+            Ok(
+                r#"<svg viewBox="0 0 100 20" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
             "Pixel",
             vec![record(RecordType::META_SETPIXEL, &[0x3412, 0x56, 5, 6])],
             Ok(
