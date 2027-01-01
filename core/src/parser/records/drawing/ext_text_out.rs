@@ -47,6 +47,11 @@ pub struct META_EXTTEXTOUT {
     /// i
     /// and character cell i + 1. If this field is present, there MUST be the
     /// same number of values as there are characters in the string.
+    ///
+    /// In practice, files have one value per byte of the string, so that the
+    /// distance behind a character of two bytes is the sum of two values. The
+    /// parser reads as many values as the record holds, but not more than the
+    /// string has bytes.
     pub dx: crate::imports::Vec<i16>,
 }
 
