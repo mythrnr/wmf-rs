@@ -4,6 +4,15 @@ endif
 
 docker_compose := docker compose -f docker/compose.yaml --progress plain
 
+# Runs a cargo command for `wmf-core` without its optional features, and with
+# each of them alone. Usage: $(call with_fewer_features,<command>,<arguments>)
+define with_fewer_features
+for features in "" svg tracing; do \
+		cargo $(1) --package wmf-core --no-default-features \
+			--features "$$features" $(2) || exit 1; \
+	done
+endef
+
 .PHONY: ci-suite
 ci-suite: spell-check fix fmt lint doc-check udeps wasm wasm-minimal test \
 	test-scripts
@@ -29,9 +38,10 @@ doc:
 	cargo doc --open --workspace --no-deps
 
 .PHONY: doc-check
+doc-check: export RUSTDOCFLAGS := -D warnings
 doc-check:
-	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps \
-		--all-features
+	cargo doc --workspace --no-deps --all-features
+	$(call with_fewer_features,doc,--no-deps)
 
 .PHONY: docker-build
 docker-build:
@@ -65,9 +75,10 @@ install-tools:
 		wasm-pack
 
 .PHONY: lint
+lint: clippy_args := --all-targets -- --no-deps -D warnings
 lint:
-	cargo clippy --workspace --all-targets --all-features \
-		-- --no-deps -D warnings
+	cargo clippy --workspace --all-features $(clippy_args)
+	$(call with_fewer_features,clippy,$(clippy_args))
 
 # `cargo release` exits with 0 when its prompt is declined or cannot be
 # answered, which would report a bump that did not happen.
@@ -107,6 +118,7 @@ spell-check:
 test:
 	cargo test --workspace --all-targets
 	cargo test --workspace --exclude wmf-wasm --doc
+	$(call with_fewer_features,test)
 
 .PHONY: test-scripts
 test-scripts:

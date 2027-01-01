@@ -135,6 +135,7 @@ impl BitmapInfoHeader {
     }
 
     /// Returns whether the rows are stored from the top down.
+    #[cfg(feature = "svg")]
     pub(crate) fn is_top_down(&self) -> bool {
         match self {
             Self::Core(_) => false,

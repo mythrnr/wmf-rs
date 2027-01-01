@@ -1,5 +1,3 @@
-use super::{draw, select};
-
 const META_ESCAPE: u16 = 0x0626;
 const NEWFRAME: i16 = 0x0001;
 
@@ -85,11 +83,16 @@ fn malformed_escapes_are_skipped() {
     }
 }
 
+#[cfg(all(feature = "svg", feature = "tracing"))]
 #[test]
 fn malformed_escapes_do_not_flood_the_log() {
     let convert = |malformed_records: usize| {
         let mut records = vec![malformed(); malformed_records];
-        records.extend([super::create_brush(super::RED), select(0), draw()]);
+        records.extend([
+            super::create_brush(super::RED),
+            super::select(0),
+            super::draw(),
+        ]);
         let data = super::wmf(1, &records);
         let (result, events) = crate::log_events::count(|| {
             wmf_core::converter::convert_to_svg(data.as_slice())

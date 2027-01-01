@@ -61,6 +61,7 @@ pub enum CharacterSet {
 crate::parser::constants::impl_parser!(CharacterSet, u8);
 crate::parser::constants::impl_parser_with_default!(CharacterSet, u8);
 
+#[cfg(any(feature = "svg", test))]
 impl CharacterSet {
     /// Returns where each character of the text that `bytes` are decoded into
     /// begins. Bytes that have no character are left out.

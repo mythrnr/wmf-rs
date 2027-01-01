@@ -4,10 +4,13 @@
 //! # Usage
 //!
 //! ```no_run
+//! # #[cfg(feature = "svg")]
+//! # {
 //! let wmf_data = std::fs::read("input.wmf").expect("failed to read file");
 //!
 //! let svg = wmf_core::converter::convert_to_svg(wmf_data.as_slice())
 //!     .expect("failed to convert");
+//! # }
 //! ```
 //!
 //! Output formats other than SVG can be produced by implementing the
@@ -35,6 +38,11 @@
     non_camel_case_types,
     non_snake_case
 )]
+// Only log messages use some values and closures.
+#![cfg_attr(
+    not(feature = "tracing"),
+    allow(unused_variables, clippy::unnecessary_lazy_evaluations)
+)]
 #![no_std]
 
 #[macro_use]
@@ -45,24 +53,21 @@ extern crate alloc;
 extern crate tracing;
 
 #[cfg(not(feature = "tracing"))]
+#[allow(unused_macros)]
 #[macro_use]
 mod tracing {
-    #[macro_export]
     macro_rules! debug {
         ($($arg:tt)+) => {};
     }
 
-    #[macro_export]
     macro_rules! info {
         ($($arg:tt)+) => {};
     }
 
-    #[macro_export]
     macro_rules! warn {
         ($($arg:tt)+) => {};
     }
 
-    #[macro_export]
     macro_rules! error {
         ($($arg:tt)+) => {};
     }
@@ -75,10 +80,14 @@ mod imports {
     pub use alloc::{
         borrow::{Cow, ToOwned},
         boxed::Box,
-        collections::{BTreeMap, BTreeSet},
+        collections::BTreeSet,
         string::{String, ToString},
-        sync::{Arc, Weak},
         vec::Vec,
+    };
+    #[cfg(feature = "svg")]
+    pub use alloc::{
+        collections::BTreeMap,
+        sync::{Arc, Weak},
     };
 }
 
