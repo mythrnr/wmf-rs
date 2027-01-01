@@ -196,7 +196,7 @@ variants:
 #### WASM API
 
 - `convertWmf2Svg(buf: Uint8Array): string` - Converts WMF binary data to an SVG string.
-- `setLogLevel(level: "trace" | "debug" | "info" | "warn" | "error")` - Sets the log level (default: `info`).
+- `setLogLevel(level: "trace" | "debug" | "info" | "warn" | "error")` - Sets the log level (default: `info`). An unknown level stands for `info`.
   - **Note:** `trace` and `debug` levels are very slow to execute.
   - If the `tracing` feature is disabled, `setLogLevel` has no effect.
 

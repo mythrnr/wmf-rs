@@ -1012,3 +1012,188 @@ fn enhanced_metafile_accepts_any_version() {
         assert_eq!(version, expected);
     }
 }
+
+#[test]
+fn debug_output_shows_every_field() {
+    for (escape_id, payload, expected) in [
+        (
+            MetafileEscapes::ABORTDOC,
+            &[][..],
+            "ABORTDOC { record_size: RecordSize(size: 0x00000005, \
+             consumed_bytes: 10), record_function: 1574, byte_count: 0 }",
+        ),
+        (
+            MetafileEscapes::CLIP_TO_PATH,
+            &[1, 0, 2, 0],
+            "CLIP_TO_PATH { record_size: RecordSize(size: 0x00000007, \
+             consumed_bytes: 14), record_function: 1574, byte_count: 4, \
+             clip_function: CLIP_RESTORE, reserved1: 2 }",
+        ),
+        (
+            MetafileEscapes::DRAWPATTERNRECT,
+            &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 6, 0],
+            "DRAWPATTERNRECT { record_size: RecordSize(size: 0x0000000F, \
+             consumed_bytes: 30), record_function: 1574, byte_count: 20, \
+             position: PointL { x: 1, y: 2 }, size: PointL { x: 3, y: 4 }, \
+             style: 5, pattern: 6 }",
+        ),
+        (
+            MetafileEscapes::EPSPRINTING,
+            &[3, 0],
+            "EPSPRINTING { record_size: RecordSize(size: 0x00000006, \
+             consumed_bytes: 12), record_function: 1574, byte_count: 2, \
+             set_eps_printing: 3 }",
+        ),
+        (
+            MetafileEscapes::GET_PS_FEATURESETTING,
+            &[2, 0, 0, 0],
+            "GET_PS_FEATURESETTING { record_size: RecordSize(size: \
+             0x00000007, consumed_bytes: 14), record_function: 1574, \
+             byte_count: 4, feature: 2 }",
+        ),
+        (
+            MetafileEscapes::PASSTHROUGH,
+            &[7, 8, 9, 10],
+            "PASSTHROUGH { record_size: RecordSize(size: 0x00000007, \
+             consumed_bytes: 14), record_function: 1574, byte_count: 4, data: \
+             \"[u8; 4]\" }",
+        ),
+        (
+            MetafileEscapes::QUERYESCSUPPORT,
+            &[2, 0],
+            "QUERYESCSUPPORT { record_size: RecordSize(size: 0x00000006, \
+             consumed_bytes: 12), record_function: 1574, byte_count: 2, \
+             query: ABORTDOC }",
+        ),
+        (
+            MetafileEscapes::SETCOPYCOUNT,
+            &[5, 0],
+            "SETCOPYCOUNT { record_size: RecordSize(size: 0x00000006, \
+             consumed_bytes: 12), record_function: 1574, byte_count: 2, \
+             copy_count: 5 }",
+        ),
+        (
+            MetafileEscapes::SETLINECAP,
+            &[2, 0, 0, 0],
+            "SETLINECAP { record_size: RecordSize(size: 0x00000007, \
+             consumed_bytes: 14), record_function: 1574, byte_count: 4, cap: \
+             PostScriptSquareCap }",
+        ),
+        (
+            MetafileEscapes::SETLINEJOIN,
+            &[2, 0, 0, 0],
+            "SETLINEJOIN { record_size: RecordSize(size: 0x00000007, \
+             consumed_bytes: 14), record_function: 1574, byte_count: 4, join: \
+             PostScriptBevelJoin }",
+        ),
+        (
+            MetafileEscapes::SETMITERLIMIT,
+            &[10, 0, 0, 0],
+            "SETMITERLIMIT { record_size: RecordSize(size: 0x00000007, \
+             consumed_bytes: 14), record_function: 1574, byte_count: 4, \
+             miter_limit: 10 }",
+        ),
+        (
+            MetafileEscapes::SPCLPASSTHROUGH2,
+            &[5, 0, 0, 0, 2, 0, 8, 9],
+            "SPCLPASSTHROUGH2 { record_size: RecordSize(size: 0x00000009, \
+             consumed_bytes: 18), record_function: 1574, byte_count: 8, \
+             reserved: 5, size: 2, raw_data: \"[u8; 2]\" }",
+        ),
+    ] {
+        let data =
+            build_escape_record(escape_id, payload.len() as u16, payload);
+        let record = parse_escape_record(&data).unwrap();
+
+        assert_eq!(format!("{record:?}"), expected);
+    }
+}
+
+#[test]
+fn debug_output_names_escapes_without_a_payload() {
+    for (escape_id, name) in [
+        (MetafileEscapes::ABORTDOC, "ABORTDOC"),
+        (MetafileEscapes::BEGIN_PATH, "BEGIN_PATH"),
+        (MetafileEscapes::CLOSECHANNEL, "CLOSECHANNEL"),
+        (MetafileEscapes::DOWNLOADFACE, "DOWNLOADFACE"),
+        (MetafileEscapes::DOWNLOADHEADER, "DOWNLOADHEADER"),
+        (MetafileEscapes::ENDDOC, "ENDDOC"),
+        (MetafileEscapes::END_PATH, "END_PATH"),
+        (MetafileEscapes::EXTTEXTOUT, "EXTTEXTOUT"),
+        (MetafileEscapes::GETDEVICEUNITS, "GETDEVICEUNITS"),
+        (MetafileEscapes::GETEXTENDEDTEXTMETRICS, "GETEXTENDEDTEXTMETRICS"),
+        (MetafileEscapes::GETFACENAME, "GETFACENAME"),
+        (MetafileEscapes::GETPAIRKERNTABLE, "GETPAIRKERNTABLE"),
+        (MetafileEscapes::GETPHYSPAGESIZE, "GETPHYSPAGESIZE"),
+        (MetafileEscapes::GETPRINTINGOFFSET, "GETPRINTINGOFFSET"),
+        (MetafileEscapes::GETSCALINGFACTOR, "GETSCALINGFACTOR"),
+        (MetafileEscapes::METAFILE_DRIVER, "METAFILE_DRIVER"),
+        (MetafileEscapes::NEWFRAME, "NEWFRAME"),
+        (MetafileEscapes::NEXTBAND, "NEXTBAND"),
+        (MetafileEscapes::OPENCHANNEL, "OPENCHANNEL"),
+        (MetafileEscapes::POSTSCRIPT_IGNORE, "POSTSCRIPT_IGNORE"),
+        (MetafileEscapes::QUERYDIBSUPPORT, "QUERYDIBSUPPORT"),
+    ] {
+        let data = build_escape_record(escape_id, 0, &[]);
+        let record = parse_escape_record(&data).unwrap();
+
+        assert_eq!(
+            format!("{record:?}"),
+            format!(
+                "{name} {{ record_size: RecordSize(size: 0x00000005, \
+                 consumed_bytes: 10), record_function: 1574, byte_count: 0 }}",
+            ),
+        );
+    }
+}
+
+/// The data can have 64 KiB. Showing its bytes would take several characters
+/// for each of them.
+#[test]
+fn debug_output_does_not_grow_with_the_data() {
+    // Returns the fields between ByteCount and `len` bytes of data.
+    type Fields = fn(u16) -> Vec<u8>;
+
+    let cases: [(MetafileEscapes, Fields); 14] = [
+        (MetafileEscapes::CHECKJPEGFORMAT, |_| vec![]),
+        (MetafileEscapes::CHECKPNGFORMAT, |_| vec![]),
+        (MetafileEscapes::ENCAPSULATED_POSTSCRIPT, |len| {
+            [&u32::from(len + 32).to_le_bytes()[..], &[0; 28]].concat()
+        }),
+        (MetafileEscapes::GETCOLORTABLE, |_| vec![12, 0]),
+        (MetafileEscapes::META_ESCAPE_ENHANCED_METAFILE, |len| {
+            enhanced_metafile_fixed_fields(len.into(), 0, len.into())
+        }),
+        (MetafileEscapes::PASSTHROUGH, |_| vec![]),
+        (MetafileEscapes::POSTSCRIPT_DATA, |_| vec![]),
+        (MetafileEscapes::POSTSCRIPT_IDENTIFY, |_| vec![]),
+        (MetafileEscapes::POSTSCRIPT_INJECTION, |_| vec![]),
+        (MetafileEscapes::POSTSCRIPT_PASSTHROUGH, |_| vec![]),
+        (MetafileEscapes::SETCOLORTABLE, |_| vec![]),
+        // Results in `META_ESCAPE::GENERIC`
+        (MetafileEscapes::SETPENWIDTH, |_| vec![]),
+        (MetafileEscapes::SPCLPASSTHROUGH2, |len| {
+            [&[0; 4][..], &len.to_le_bytes()].concat()
+        }),
+        (MetafileEscapes::STARTDOC, |_| vec![]),
+    ];
+
+    for (escape_id, fields) in cases {
+        let debug = |len: u16| {
+            let mut payload = fields(len);
+            payload.resize(payload.len() + usize::from(len), 0xAB);
+            let data =
+                build_escape_record(escape_id, payload.len() as u16, &payload);
+            let record = parse_escape_record(&data).unwrap();
+
+            format!("{record:?}")
+        };
+        // Every number in the output has as many digits for both sizes.
+        let (short, long) = (debug(200), debug(250));
+
+        assert!(short.contains("[u8; 200]"), "{escape_id:?}: {short}");
+        assert!(long.contains("[u8; 250]"), "{escape_id:?}: {long}");
+        assert_eq!(short.len(), long.len(), "{escape_id:?}");
+        assert!(!short.contains("171"), "{escape_id:?}: {short}");
+    }
+}
