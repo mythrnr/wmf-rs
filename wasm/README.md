@@ -77,6 +77,8 @@ with `make serve host=0.0.0.0`.
   SVG string.
 - `setLogLevel(level: "trace" | "debug" | "info" | "warn" | "error")` - Sets
   the log level (default: `info`). An unknown level stands for `info`.
+  - Only the first call has an effect, and only before the first call of
+    `convertWmf2Svg`, which sets the level to `info` if none is set.
   - **Note:** `trace` and `debug` levels are very slow to execute.
   - If the `tracing` feature is disabled, `setLogLevel` has no effect.
 
