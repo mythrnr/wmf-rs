@@ -1103,6 +1103,109 @@ fn pattern_brushes_with_unsupported_bitmaps_paint_nothing() {
     }
 }
 
+/// The brush is #123456. An operation with two parts draws them in turn.
+#[test]
+fn brushes_are_combined_with_the_surface() {
+    use TernaryRasterOperation as Rop;
+
+    const BRUSH: &str = r##"fill="#123456""##;
+    const INVERTED: &str = r##"fill="#123456" filter="url(#rop_inv0)""##;
+    const AND: &str = r#" style="mix-blend-mode: multiply;""#;
+    const OR: &str = r#" style="mix-blend-mode: screen;""#;
+    const XOR: &str = r#" style="mix-blend-mode: difference;""#;
+    const INVERSION: (&str, &str) =
+        (r##"fill="#123456" filter="url(#rop_white0)""##, XOR);
+
+    for (operation, parts) in [
+        (Rop::BLACKNESS, &[(r#"fill="black""#, r#" stroke="none""#)][..]),
+        (Rop::DPON, &[(BRUSH, OR), INVERSION]),
+        (Rop::DPNA, &[(INVERTED, AND)]),
+        (Rop::PN, &[(INVERTED, "")]),
+        (Rop::PDNA, &[INVERSION, (BRUSH, AND)]),
+        (Rop::DSTINVERT, &[(
+            r#"fill="white""#,
+            r#" stroke="none" style="mix-blend-mode: difference;""#,
+        )]),
+        (Rop::PATINVERT, &[(BRUSH, XOR)]),
+        (Rop::DPAN, &[(BRUSH, AND), INVERSION]),
+        (Rop::DPA, &[(BRUSH, AND)]),
+        (Rop::PDXN, &[(INVERTED, XOR)]),
+        (Rop::DPNO, &[(INVERTED, OR)]),
+        (Rop::PATCOPY, &[(BRUSH, "")]),
+        (Rop::PDNO, &[INVERSION, (BRUSH, OR)]),
+        (Rop::DPO, &[(BRUSH, OR)]),
+        (Rop::WHITENESS, &[(r#"fill="white""#, r#" stroke="none""#)]),
+    ] {
+        let data = super::wmf(1, &[
+            create_brush(0, 0),
+            select(0),
+            // Height, Width, YLeft, XLeft
+            raster(RecordType::META_PATBLT, operation, &[10, 20, 30, 40], &[]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let expected: Vec<_> = ["elem3", "elem3-1"]
+            .iter()
+            .zip(parts)
+            .map(|(id, (before_height, after_id))| {
+                format!(
+                    r#"<rect {before_height} height="10" id="{id}"{after_id} width="20" x="40" y="30"></rect>"#
+                )
+            })
+            .collect();
+        let expected = expected.concat();
+
+        assert!(
+            svg.ends_with(&format!("{expected}</svg>")),
+            "{operation:?}: {expected}: {svg}",
+        );
+        assert!(svg.contains(r#"viewBox="0 0 60 40""#), "{operation:?}: {svg}");
+    }
+}
+
+/// Where the brush paints nothing, the surface is not inverted either.
+#[test]
+fn null_brushes_leave_the_surface() {
+    use TernaryRasterOperation as Rop;
+
+    for (operation, expected) in [
+        (Rop::DPON, 2),
+        (Rop::DPNA, 1),
+        (Rop::PN, 1),
+        (Rop::PDNA, 2),
+        (Rop::PATINVERT, 1),
+        (Rop::DPAN, 2),
+        (Rop::DPA, 1),
+        (Rop::PDXN, 1),
+        (Rop::DPNO, 1),
+        (Rop::PATCOPY, 1),
+        (Rop::PDNO, 2),
+        (Rop::DPO, 1),
+    ] {
+        let data = super::wmf(1, &[
+            create_brush(1, 0), // BS_NULL
+            select(0),
+            // Height, Width, YLeft, XLeft
+            raster(RecordType::META_PATBLT, operation, &[10, 20, 30, 40], &[]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+
+        assert_eq!(
+            svg.matches(r#"<rect fill="none" "#).count(),
+            expected,
+            "{operation:?}: {svg}",
+        );
+        assert_eq!(
+            svg.matches("<rect ").count(),
+            expected,
+            "{operation:?}: {svg}"
+        );
+    }
+}
+
 #[test]
 fn raster_operations() {
     use RecordType::{META_BITBLT, META_PATBLT};
@@ -1147,7 +1250,7 @@ fn raster_operations() {
             "NOTSRCCOPY",
             dib_bit_blt(Rop::NOTSRCCOPY),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
@@ -1182,7 +1285,7 @@ fn raster_operations() {
             "NOTSRCERASE",
             dib_bit_blt(Rop::NOTSRCERASE),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
@@ -1210,21 +1313,21 @@ fn raster_operations() {
             "MERGEPAINT",
             dib_bit_blt(Rop::MERGEPAINT),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter></defs><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" id="elem3" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image></svg>"#,
             ),
         ),
         case(
             "PATPAINT",
             dib_bit_blt(Rop::PATPAINT),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3"><image filter="url(#rop_inv0)" height="10" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" preserveAspectRatio="none" style="mix-blend-mode: screen;" width="20" x="40" y="30"></image><rect fill="url(#defs1)" height="10" style="mix-blend-mode: screen;" width="20" x="40" y="30"></rect></g></svg>"#,
             ),
         ),
         case(
             "PN",
             dib_bit_blt(Rop::PN),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter color-interpolation-filters="sRGB" id="rop_inv0"><feComponentTransfer><feFuncR tableValues="1 0" type="table"></feFuncR><feFuncG tableValues="1 0" type="table"></feFuncG><feFuncB tableValues="1 0" type="table"></feFuncB></feComponentTransfer></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_inv0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
@@ -1335,14 +1438,35 @@ fn raster_operations() {
             "PATBLT",
             raster(META_PATBLT, Rop::PATCOPY, &[10, 20, 30, 40], &[]),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="10" id="elem3" stroke="none" width="20" x="40" y="30"></rect></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="40" y="30"></rect></svg>"#,
             ),
         ),
         case(
             "PATBLT with negative sizes",
             raster(META_PATBLT, Rop::PATCOPY, &[-10, -20, 30, 40], &[]),
             Ok(
-                r#"<svg viewBox="0 0 40 30" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="10" id="elem3" stroke="none" width="20" x="20" y="20"></rect></svg>"#,
+                r#"<svg viewBox="0 0 40 30" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" height="10" id="elem3" width="20" x="20" y="20"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "PATBLT with an operation that inverts the surface",
+            raster(META_PATBLT, Rop::PDNA, &[10, 20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rop_white0"><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"></feColorMatrix></filter><pattern height="1" id="defs1" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs1)" filter="url(#rop_white0)" height="10" id="elem3" style="mix-blend-mode: difference;" width="20" x="40" y="30"></rect><rect fill="url(#defs1)" height="10" id="elem3-1" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></rect></svg>"#,
+            ),
+        ),
+        case(
+            "PATBLT with an operation that leaves the surface",
+            raster(META_PATBLT, Rop::D, &[10, 20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "PATBLT with an operation that needs a bitmap",
+            raster(META_PATBLT, Rop::SRCCOPY, &[10, 20, 30, 40], &[]),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
             ),
         ),
         // ColorUsage, ScanCount, StartScan, yDib, xDib, Height, Width, yDest,
@@ -2299,13 +2423,13 @@ fn large_rectangles_have_a_positive_size() {
             "PATBLT",
             RecordType::META_PATBLT,
             vec![0x0021, 0x00F0, high, high, high, high],
-            r#"height="12767" id="elem6" stroke="none" width="12767" x="20000" y="20000""#,
+            r#"height="12767" id="elem6" width="12767" x="20000" y="20000""#,
         ),
         (
             "PATBLT to the other side",
             RecordType::META_PATBLT,
             vec![0x0021, 0x00F0, low, low, low, low],
-            r#"height="12768" id="elem6" stroke="none" width="12768" x="-32768" y="-32768""#,
+            r#"height="12768" id="elem6" width="12768" x="-32768" y="-32768""#,
         ),
         // Region, Brush, Height, Width
         (

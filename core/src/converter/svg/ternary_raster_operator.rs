@@ -133,9 +133,23 @@ impl TernaryRasterOperator {
                 )
             },
         );
-        let filter = Node::new("filter").add(transfer);
+        // The default, linearRGB, would invert the amount of light instead of
+        // the values of the colors.
+        let filter = Node::new("filter")
+            .set_string("color-interpolation-filters", "sRGB")
+            .add(transfer);
 
         url_string(&document.define_with_id("rop_inv", filter))
+    }
+
+    /// Add an SVG filter that turns all colors white and keeps the
+    /// transparency to definitions and return the reference to it
+    fn create_white_filter(document: &mut Document) -> String {
+        let matrix = Node::new("feColorMatrix")
+            .set_string("values", "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0");
+        let filter = Node::new("filter").add(matrix);
+
+        url_string(&document.define_with_id("rop_white", filter))
     }
 
     /// Render inverted source composited with pattern, both
@@ -156,20 +170,38 @@ impl TernaryRasterOperator {
         Some(Node::new("g").add(source).add(pattern))
     }
 
+    /// Generate a rectangle that inverts what is drawn below it where the brush
+    /// paints
+    fn pattern_inversion(&self, document: &mut Document) -> Node {
+        let filter = Self::create_white_filter(document);
+        let pattern = self.pattern_rect(document).set_string("filter", filter);
+
+        Self::blended(pattern, Self::BLEND_XOR)
+    }
+
     /// Generate a rectangle filled with the pattern brush
     fn pattern_rect(&self, document: &mut Document) -> Node {
         self.rect(document.fill(&self.brush, &self.context_colors))
+    }
+
+    /// Like `pattern_rect`, but with inverted colors
+    fn pattern_rect_inverted(&self, document: &mut Document) -> Node {
+        let filter = Self::create_invert_filter(document);
+        self.pattern_rect(document).set_string("filter", filter)
     }
 
     fn rect(&self, fill: impl Into<Cow<'static, str>>) -> Node {
         self.destination.rect().set_string("fill", fill)
     }
 
+    /// Returns the elements that draw the result, from bottom to top. They are
+    /// not grouped, because a clip of the group would keep them from blending
+    /// with what is drawn below it.
     pub fn run(
         mut self,
         document: &mut Document,
         log_limit: &mut LogLimit,
-    ) -> Option<Node> {
+    ) -> Option<Vec<Node>> {
         if self.operation.use_source() && self.source.is_none() {
             if log_limit.allow() {
                 info!(
@@ -257,10 +289,63 @@ impl TernaryRasterOperator {
                     log_limit,
                 )?
             }
-            TernaryRasterOperation::PN => {
-                // ~P: inverted pattern
-                let filter = Self::create_invert_filter(document);
-                self.pattern_rect(document).set_string("filter", filter)
+            TernaryRasterOperation::PN => self.pattern_rect_inverted(document),
+            TernaryRasterOperation::DPA => {
+                // D & P
+                Self::blended(self.pattern_rect(document), Self::BLEND_AND)
+            }
+            TernaryRasterOperation::DPO => {
+                // D | P
+                Self::blended(self.pattern_rect(document), Self::BLEND_OR)
+            }
+            TernaryRasterOperation::DPNA => {
+                // D & ~P
+                Self::blended(
+                    self.pattern_rect_inverted(document),
+                    Self::BLEND_AND,
+                )
+            }
+            TernaryRasterOperation::DPNO => {
+                // D | ~P
+                Self::blended(
+                    self.pattern_rect_inverted(document),
+                    Self::BLEND_OR,
+                )
+            }
+            TernaryRasterOperation::PDXN => {
+                // ~(P ^ D) is ~P ^ D
+                Self::blended(
+                    self.pattern_rect_inverted(document),
+                    Self::BLEND_XOR,
+                )
+            }
+            TernaryRasterOperation::PDNA => {
+                // P & ~D
+                return Some(vec![
+                    self.pattern_inversion(document),
+                    Self::blended(self.pattern_rect(document), Self::BLEND_AND),
+                ]);
+            }
+            TernaryRasterOperation::PDNO => {
+                // P | ~D
+                return Some(vec![
+                    self.pattern_inversion(document),
+                    Self::blended(self.pattern_rect(document), Self::BLEND_OR),
+                ]);
+            }
+            TernaryRasterOperation::DPAN => {
+                // ~(D & P)
+                return Some(vec![
+                    Self::blended(self.pattern_rect(document), Self::BLEND_AND),
+                    self.pattern_inversion(document),
+                ]);
+            }
+            TernaryRasterOperation::DPON => {
+                // ~(D | P)
+                return Some(vec![
+                    Self::blended(self.pattern_rect(document), Self::BLEND_OR),
+                    self.pattern_inversion(document),
+                ]);
             }
             operation => {
                 if log_limit.allow() {
@@ -274,7 +359,7 @@ impl TernaryRasterOperator {
             }
         };
 
-        Some(result)
+        Some(vec![result])
     }
 
     pub fn source_bitmap(mut self, source: DeviceIndependentBitmap) -> Self {

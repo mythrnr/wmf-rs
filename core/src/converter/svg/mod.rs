@@ -60,8 +60,8 @@ pub struct SVGPlayer {
     // table alone.
     object_table: GraphicsObjects,
     // Tracks how many elements have been emitted per WMF record so that
-    // `id` attributes stay unique even if a caller of the player uses the
-    // same record number twice.
+    // `id` attributes stay unique if a raster operation draws two elements, or
+    // if a caller of the player uses the same record number twice.
     record_element_counts: BTreeMap<usize, usize>,
 }
 
@@ -193,25 +193,6 @@ impl SVGPlayer {
         });
     }
 
-    /// Returns where a bitmap is drawn whose position and size are given in
-    /// logical coordinates.
-    fn bitmap_destination(
-        &self,
-        x: i16,
-        y: i16,
-        width: i16,
-        height: i16,
-    ) -> Destination {
-        let context = &self.context_current;
-        let first = context.point_s_to_absolute_point(&PointS { x, y });
-        let last = context.point_s_to_absolute_point(&PointS {
-            x: x.saturating_add(width),
-            y: y.saturating_add(height),
-        });
-
-        Destination::new(&first, &last)
-    }
-
     fn check_denominators(
         record_name: &str,
         x_denom: i16,
@@ -243,6 +224,25 @@ impl SVGPlayer {
 
         self.extend_window_by(&rect);
         rect
+    }
+
+    /// Returns where a raster operation draws. The position and the size are
+    /// given in logical coordinates.
+    fn destination(
+        &self,
+        x: i16,
+        y: i16,
+        width: i16,
+        height: i16,
+    ) -> Destination {
+        let context = &self.context_current;
+        let first = context.point_s_to_absolute_point(&PointS { x, y });
+        let last = context.point_s_to_absolute_point(&PointS {
+            x: x.saturating_add(width),
+            y: y.saturating_add(height),
+        });
+
+        Destination::new(&first, &last)
     }
 
     /// Returns the part of `dib` that begins at (`x`, `y`). The origin of a
@@ -624,13 +624,15 @@ impl SVGPlayer {
         operator: TernaryRasterOperator,
     ) -> Result<(), PlayError> {
         let bounds = operator.bounds();
-        let Some(elem) = operator.run(&mut self.document, &mut self.log_limit)
-        else {
-            return Ok(());
-        };
+        let elements = operator.run(&mut self.document, &mut self.log_limit);
+        let Some(elements) = elements else { return Ok(()) };
 
         self.extend_window_by(&bounds);
-        self.push_element(record_number, elem)
+        for element in elements {
+            self.push_element(record_number, element)?;
+        }
+
+        Ok(())
     }
 
     fn selected_brush(&self) -> &Arc<crate::parser::Brush> {
@@ -895,7 +897,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = self.raster_operator(
             *raster_operation,
-            self.bitmap_destination(*x_dest, *y_dest, *width, *height),
+            self.destination(*x_dest, *y_dest, *width, *height),
         );
         let operator = match record {
             crate::parser::META_BITBLT::WithBitmap {
@@ -1106,7 +1108,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = self.raster_operator(
             *raster_operation,
-            self.bitmap_destination(*x_dest, *y_dest, *width, *height),
+            self.destination(*x_dest, *y_dest, *width, *height),
         );
         let operator = match record {
             // Section 2.3.1.2 does not say which corner XSrc and YSrc define.
@@ -1160,12 +1162,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = self.raster_operator(
             *raster_operation,
-            self.bitmap_destination(
-                *x_dest,
-                *y_dest,
-                *dest_width,
-                *dest_height,
-            ),
+            self.destination(*x_dest, *y_dest, *dest_width, *dest_height),
         );
         let operator = match record {
             crate::parser::META_DIBSTRETCHBLT::WithBitmap {
@@ -1696,23 +1693,17 @@ impl crate::converter::Player for SVGPlayer {
             return Ok(self);
         }
 
-        let fill = self.resolve_fill();
-        let fill_rule = self.context_current.poly_fill_rule();
-        let bounds = self.convert_rect(&Rect {
-            left: record.x_left,
-            top: record.y_left,
-            right: record.x_left.saturating_add(record.width),
-            bottom: record.y_left.saturating_add(record.height),
-        });
+        let operator = self.raster_operator(
+            record.raster_operation,
+            self.destination(
+                record.x_left,
+                record.y_left,
+                record.width,
+                record.height,
+            ),
+        );
 
-        let rect = Node::new("rect")
-            .set_string("fill", fill)
-            .set_string("fill-rule", fill_rule)
-            .set_string("stroke", "none")
-            .set_rect(&bounds);
-
-        self.push_element(record_number, rect)?;
-
+        self.run_raster_operator(record_number, operator)?;
         Ok(self)
     }
 
@@ -2635,12 +2626,7 @@ impl crate::converter::Player for SVGPlayer {
         }) = &record;
         let operator = self.raster_operator(
             *raster_operation,
-            self.bitmap_destination(
-                *x_dest,
-                *y_dest,
-                *dest_width,
-                *dest_height,
-            ),
+            self.destination(*x_dest, *y_dest, *dest_width, *dest_height),
         );
         let operator = match record {
             crate::parser::META_STRETCHBLT::WithBitmap {
@@ -2692,7 +2678,7 @@ impl crate::converter::Player for SVGPlayer {
         let operator = self
             .raster_operator(
                 raster_operation,
-                self.bitmap_destination(x_dst, y_dst, dest_width, dest_height),
+                self.destination(x_dst, y_dst, dest_width, dest_height),
             )
             .source_part(Self::dib_part(
                 &dib, x_src, y_src, src_width, src_height,
@@ -2748,6 +2734,32 @@ mod tests {
         converter::svg::{document::Document, region::FrameSize},
         parser::{Scan, ScanLine},
     };
+
+    /// The operation draws two elements.
+    #[test]
+    fn raster_operations_are_limited() {
+        use crate::converter::Player;
+
+        let record = crate::parser::META_PATBLT {
+            record_size: crate::parser::RecordSize::from_raw(9),
+            record_function: 0x061D,
+            raster_operation: crate::parser::TernaryRasterOperation::DPON,
+            height: 10,
+            width: 20,
+            y_left: 30,
+            x_left: 40,
+        };
+
+        for (max_bytes, fits) in [(1000, true), (300, false), (50, false)] {
+            let player = SVGPlayer {
+                document: Document::with_max_bytes(max_bytes),
+                ..SVGPlayer::new()
+            };
+            let drawn = player.pat_blt(1, record.clone());
+
+            assert_eq!(drawn.is_ok(), fits, "limit {max_bytes}");
+        }
+    }
 
     /// The strips of a frame only become a part of the document when all of
     /// them are there, so they are limited on their own, before the document
