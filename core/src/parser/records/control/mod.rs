@@ -36,9 +36,6 @@ impl MetafileHeader {
         let mut key: u32 = read_field(buf, &mut consumed_bytes)?;
 
         let placeable = if key == crate::parser::META_PLACEABLE::KEY {
-            // Only what follows the key is counted, that is the rest of the
-            // placeable header and the new key.
-            consumed_bytes = 0;
             let v = read_with(buf, &mut consumed_bytes, |b| {
                 crate::parser::META_PLACEABLE::parse(b, key)
             })?;
@@ -65,6 +62,28 @@ impl MetafileHeader {
 mod tests {
     use super::*;
 
+    /// Asserts that `header` has `size` bytes, that all of them are needed, and
+    /// that no others are read.
+    fn assert_consumes_all(header: &[u8], size: usize) {
+        let mut data = header.to_vec();
+        data.push(0xEE);
+        let mut reader = &data[..];
+        let (_, consumed) = MetafileHeader::parse(&mut reader).unwrap();
+
+        assert_eq!(consumed, size);
+        assert_eq!(reader, [0xEE]);
+
+        for len in 0..size {
+            assert!(
+                matches!(
+                    MetafileHeader::parse(&mut &header[..len]),
+                    Err(crate::parser::ParseError::FailedReadBuffer { .. }),
+                ),
+                "{len} bytes",
+            );
+        }
+    }
+
     #[test]
     fn parse_with_placeable() {
         let mut data = crate::imports::Vec::new();
@@ -87,8 +106,9 @@ mod tests {
         data.extend_from_slice(&50_u32.to_le_bytes());
         data.extend_from_slice(&0_u16.to_le_bytes());
 
-        let mut reader = &data[..];
-        let (header, _) = MetafileHeader::parse(&mut reader).unwrap();
+        assert_consumes_all(&data, 40);
+
+        let (header, _) = MetafileHeader::parse(&mut &data[..]).unwrap();
         match header {
             MetafileHeader::StartsWithPlaceable(placeable, header) => {
                 assert_eq!(placeable.key, 0x9AC6CDD7);
@@ -113,8 +133,9 @@ mod tests {
         data.extend_from_slice(&20_u32.to_le_bytes());
         data.extend_from_slice(&0_u16.to_le_bytes());
 
-        let mut reader = &data[..];
-        let (header, _) = MetafileHeader::parse(&mut reader).unwrap();
+        assert_consumes_all(&data, 18);
+
+        let (header, _) = MetafileHeader::parse(&mut &data[..]).unwrap();
         match header {
             MetafileHeader::StartsWithHeader(header) => {
                 assert_eq!(header.number_of_objects, 3);
@@ -122,6 +143,28 @@ mod tests {
             MetafileHeader::StartsWithPlaceable(..) => {
                 panic!("expected StartsWithHeader");
             }
+        }
+    }
+
+    /// Both fields are read from the same bytes as the key of a placeable
+    /// header.
+    #[test]
+    fn parse_keeps_type_and_header_size() {
+        use crate::parser::MetafileType::{DISKMETAFILE, MEMORYMETAFILE};
+
+        for expected in [MEMORYMETAFILE, DISKMETAFILE] {
+            let data: crate::imports::Vec<u8> =
+                [expected as u16, 9, 0x0300, 50, 0, 3, 20, 0, 0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+            let (header, _) = MetafileHeader::parse(&mut &data[..]).unwrap();
+            let MetafileHeader::StartsWithHeader(header) = header else {
+                panic!("expected StartsWithHeader, got {header:?}");
+            };
+
+            assert_eq!(header.typ, expected);
+            assert_eq!(header.header_size, 9);
         }
     }
 
