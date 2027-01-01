@@ -1,6 +1,6 @@
 use crate::{
     converter::{
-        PaletteColors, PlayError,
+        BitmapColors, PlayError,
         svg::{
             device_context::Window,
             node::{Data, Node},
@@ -21,9 +21,9 @@ pub struct Document {
     elements: String,
     /// The fills of the brushes that have a pattern. The key consists of the
     /// address of the brush and the colors that its bitmap takes from the
-    /// selected palette. The weak reference keeps the address from being used
+    /// device context. The weak reference keeps the address from being used
     /// again for another brush, without keeping the bitmap.
-    fills: BTreeMap<(usize, Option<PaletteColors>), (Weak<Brush>, String)>,
+    fills: BTreeMap<(usize, Option<BitmapColors>), (Weak<Brush>, String)>,
     log_limit: crate::converter::log_limit::LogLimit,
     max_bytes: usize,
     max_repeated_scans: usize,
@@ -151,19 +151,23 @@ impl Document {
     /// Returns the value of the `fill` attribute that paints with `brush`.
     ///
     /// A pattern can embed a large bitmap, so it is only defined again if the
-    /// bitmap takes other colors from `palette`, no matter how often the brush
-    /// is used. A brush whose bitmap cannot be drawn paints nothing.
+    /// bitmap takes other colors from `context_colors`, no matter how often the
+    /// brush is used. A brush whose bitmap cannot be drawn paints nothing.
     ///
     /// Only call this for an element that is added to the document, because
     /// adding it checks the size.
     pub fn fill(
         &mut self,
         brush: &Arc<Brush>,
-        palette: Option<&crate::converter::SharedPalette>,
+        context_colors: &crate::converter::ContextColors,
     ) -> String {
         let colors = match brush.as_ref() {
-            Brush::DIBPatternPT { brush_hatch, .. } => {
-                PaletteColors::new(brush_hatch, palette)
+            Brush::DIBPatternPT { brush_hatch, .. } => BitmapColors::from_dib(
+                brush_hatch,
+                context_colors.palette.as_deref(),
+            ),
+            Brush::Pattern { brush_hatch } => {
+                BitmapColors::from_bitmap16(brush_hatch, context_colors)
             }
             _ => None,
         };
@@ -287,11 +291,11 @@ impl Fill {
     }
 }
 
-impl TryFrom<(&Brush, Option<&PaletteColors>)> for Fill {
+impl TryFrom<(&Brush, Option<&BitmapColors>)> for Fill {
     type Error = crate::parser::ParseError;
 
     fn try_from(
-        (brush, colors): (&Brush, Option<&PaletteColors>),
+        (brush, colors): (&Brush, Option<&BitmapColors>),
     ) -> Result<Self, Self::Error> {
         let fill = match brush {
             Brush::DIBPatternPT { brush_hatch, .. } => {
@@ -343,7 +347,10 @@ impl TryFrom<(&Brush, Option<&PaletteColors>)> for Fill {
             }
             Brush::Pattern { brush_hatch } => Fill::Pattern {
                 pattern: Self::image_pattern(
-                    &brush_hatch.try_into()?,
+                    &crate::converter::Bitmap::from_bitmap16(
+                        brush_hatch,
+                        colors,
+                    )?,
                     brush_hatch.width.to_string(),
                     brush_hatch.height.to_string(),
                 ),

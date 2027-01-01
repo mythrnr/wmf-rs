@@ -1,5 +1,7 @@
 use super::{create_brush, create_region, delete, select};
 
+const META_BITBLT: u16 = 0x0922;
+const META_CREATEPATTERNBRUSH: u16 = 0x01F9;
 const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
 const META_PAINTREGION: u16 = 0x012B;
@@ -265,6 +267,33 @@ fn memory_use_follows_the_size_of_input_and_output() {
 
         super::record_from_bytes(META_SETDIBTODEV, &params)
     };
+    let narrow_bitmap16 = {
+        let mut params = Vec::new();
+        params.extend(0x00CC_0020_u32.to_le_bytes()); // SRCCOPY
+        params.extend([0; 12]); // YSrc to XDest
+        params.extend([0; 2]); // Type
+        params.extend(1_i16.to_le_bytes()); // Width
+        params.extend(i16::MAX.to_le_bytes()); // Height
+        params.extend([0; 2]); // WidthBytes
+        params.extend([1, 1]); // Planes, BitsPixel
+        params.resize(params.len() + 2 * 0x7FFF, 0);
+
+        super::record_from_bytes(META_BITBLT, &params)
+    };
+    let brush_without_pixels = {
+        let mut params = vec![0; 4]; // Type, Width
+        params.extend(1_i16.to_le_bytes()); // Height
+        params.extend([0; 2]); // WidthBytes
+        params.extend([1, 8]); // Planes, BitsPixel
+        params.extend([0; 4 + 18]); // Rest of the Bitmap16, Reserved
+
+        super::record_from_bytes(META_CREATEPATTERNBRUSH, &params)
+    };
+    let draw_with_changed_palette = |index: u16| {
+        let [blue, green] = index.to_le_bytes();
+
+        [super::set_palette_entries(0, &[[blue, green, 0, 0]]), super::draw()]
+    };
 
     let cases = [
         TestCase {
@@ -278,9 +307,27 @@ fn memory_use_follows_the_size_of_input_and_output() {
             records: vec![bitmap],
         },
         TestCase {
+            desc: "Bitmap16 whose rows become twice as long",
+            number_of_objects: 0,
+            records: vec![narrow_bitmap16],
+        },
+        TestCase {
             desc: "Palettes that do not fit into the object table",
             number_of_objects: 0,
             records: vec![super::create_palette(&[]); 1025],
+        },
+        TestCase {
+            desc: "Brush that cannot be drawn, with changing palettes",
+            number_of_objects: 2,
+            records: [
+                super::create_palette(&[super::WHITE]),
+                super::select_palette(0),
+                brush_without_pixels,
+                select(1),
+            ]
+            .into_iter()
+            .chain((0..1000).flat_map(draw_with_changed_palette))
+            .collect(),
         },
     ];
 

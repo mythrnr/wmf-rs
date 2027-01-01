@@ -115,6 +115,26 @@ fn dib() -> Vec<u8> {
     bytes
 }
 
+/// Bitmaps that cannot be drawn. The one with 8 bits needs a palette, which no
+/// record selects.
+fn unsupported_bitmaps() -> [(&'static str, Vec<u8>); 7] {
+    [
+        ("2 bits", 2, 1, 2, vec![0xE4, 0]),
+        ("0 bits", 2, 1, 0, vec![]),
+        ("8 bits without a palette", 2, 1, 8, vec![1, 2]),
+        ("Width 0", 0, 1, 24, vec![]),
+        ("Negative Width", -2, 1, 24, vec![1, 2, 3, 4, 5, 6]),
+        ("Height 0", 2, 0, 24, vec![]),
+        ("Negative Height", 2, -1, 24, vec![1, 2, 3, 4, 5, 6]),
+    ]
+    .map(|(desc, width, height, bits_pixel, bits)| {
+        // Type, Width, Height, WidthBytes, Planes and BitsPixel
+        let mut bytes = words(&[0, width, height, 2, bits_pixel << 8 | 1]);
+        bytes.extend(bits);
+        (desc, bytes)
+    })
+}
+
 /// A record that starts with a raster operation and ends with `bitmap`.
 fn raster(
     record_type: RecordType,
@@ -605,7 +625,7 @@ fn brushes() {
             "Bitmap16 pattern",
             create_bitmap16_brush(),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBAUGAAA=" width="2" x="0" y="0"></image></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem3" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
             ),
         ),
         case(
@@ -877,10 +897,10 @@ fn clipping_and_mapping() {
     ]);
 }
 
-/// A bitmap with a depth that no DIB can have is left out, as if its record did
-/// not exist.
+/// Raster operations are left out if they need a bitmap that cannot be drawn,
+/// as if their record did not exist.
 #[test]
-fn bitmaps_of_other_depths_are_skipped() {
+fn unsupported_bitmaps_are_skipped() {
     use RecordType::META_BITBLT;
     use TernaryRasterOperation as Rop;
 
@@ -911,8 +931,17 @@ fn bitmaps_of_other_depths_are_skipped() {
             bitmap,
         )
     };
-    // Type, Width, Height, WidthBytes, Planes and BitsPixel, Bits
-    let unsupported = words(&[0, 2, 1, 2, 0x0201, 0]);
+    let bitmaps = unsupported_bitmaps();
+    let assert_unsupported = |operation, expected: &str| {
+        for (desc, unsupported) in &bitmaps {
+            for record in [
+                bit_blt(operation, unsupported),
+                stretch_blt(operation, unsupported),
+            ] {
+                assert_eq!(convert(record), expected, "{operation:?}: {desc}");
+            }
+        }
+    };
     let supported = bitmap16();
     let without_record = convert(record(RecordType::META_SETRELABS, &[]));
 
@@ -928,12 +957,7 @@ fn bitmaps_of_other_depths_are_skipped() {
         Rop::SRCINVERT,
         Rop::SRCPAINT,
     ] {
-        for record in [
-            bit_blt(operation, &unsupported),
-            stretch_blt(operation, &unsupported),
-        ] {
-            assert_eq!(convert(record), without_record, "{operation:?}");
-        }
+        assert_unsupported(operation, &without_record);
     }
 
     // These do not need the source.
@@ -941,43 +965,38 @@ fn bitmaps_of_other_depths_are_skipped() {
         let expected = convert(bit_blt(operation, &supported));
 
         assert_ne!(expected, without_record, "{operation:?}");
-        for record in [
-            bit_blt(operation, &unsupported),
-            stretch_blt(operation, &unsupported),
-        ] {
-            assert_eq!(convert(record), expected, "{operation:?}");
-        }
+        assert_unsupported(operation, &expected);
     }
 }
 
-/// A pattern brush with a bitmap of a depth that no DIB can have fills nothing,
-/// like a brush of BS_NULL.
+/// A pattern brush with a bitmap that cannot be drawn fills nothing, like a
+/// brush of BS_NULL.
 #[test]
-fn pattern_brushes_of_other_depths_paint_nothing() {
+fn pattern_brushes_with_unsupported_bitmaps_paint_nothing() {
     const BS_NULL: i16 = 1;
 
-    let mut params = words(&[0, 2, 1, 2, 0x0201]);
-    params.extend([0xEE; 4 + 18]); // Rest of the Bitmap16, Reserved
-    params.extend([0xE4, 0]); // Pattern
-    let unsupported =
-        record_from_bytes(RecordType::META_CREATEPATTERNBRUSH as u16, &params);
+    let convert = |brush: Vec<u8>| {
+        let data =
+            super::wmf(1, &[brush, select(0), super::draw(), super::draw()]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
 
-    let [actual, expected] =
-        [unsupported, create_brush(BS_NULL, 0)].map(|brush| {
-            let data = super::wmf(1, &[
-                brush,
-                select(0),
-                super::draw(),
-                super::draw(),
-            ]);
-            let svg = wmf_core::converter::convert_to_svg(data.as_slice())
-                .expect("conversion failed");
-
-            String::from_utf8(svg).expect("SVG is not UTF-8")
-        });
+        String::from_utf8(svg).expect("SVG is not UTF-8")
+    };
+    let expected = convert(create_brush(BS_NULL, 0));
 
     assert_eq!(expected.matches(r#"fill="none""#).count(), 2, "{expected}");
-    assert_eq!(actual, expected);
+    for (desc, bitmap) in unsupported_bitmaps() {
+        let (header, pattern) = bitmap.split_at(10);
+        // Rest of the Bitmap16, Reserved
+        let params = [header, &[0xEE; 4 + 18], pattern].concat();
+        let brush = record_from_bytes(
+            RecordType::META_CREATEPATTERNBRUSH as u16,
+            &params,
+        );
+
+        assert_eq!(convert(brush), expected, "{desc}");
+    }
 }
 
 #[test]
@@ -1135,7 +1154,7 @@ fn raster_operations() {
                 &bitmap16(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBAUGAAA=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(
@@ -1155,7 +1174,7 @@ fn raster_operations() {
                 &bitmap16(),
             ),
             Ok(
-                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0gAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQY=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
+                r#"<svg viewBox="0 0 60 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="1" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="2" x="0" y="0"><image height="1" href="data:image/bmp;base64,Qk0iAAAAAAAAABoAAAAMAAAAAgABAAEAGAABAgMEBQYAAA==" width="2" x="0" y="0"></image></pattern></defs><g id="elem3" style="isolation: isolate;"><rect fill="url(#defs0)" height="10" width="20" x="40" y="30"></rect><image height="10" href="data:image/bmp;base64,Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQIDBAUGAAA=" preserveAspectRatio="none" style="mix-blend-mode: multiply;" width="20" x="40" y="30"></image></g></svg>"#,
             ),
         ),
         case(

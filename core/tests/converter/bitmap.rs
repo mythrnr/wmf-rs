@@ -16,13 +16,23 @@ const DIB_PAL_INDICES: u16 = 2;
 
 const DIB_RGB_COLORS: u16 = 0;
 
+const META_BITBLT: u16 = 0x0922;
+
+const META_CREATEPATTERNBRUSH: u16 = 0x01F9;
+
 const META_DIBBITBLT: u16 = 0x0940;
 
 const META_DIBSTRETCHBLT: u16 = 0x0B41;
 
 const META_FILLREGION: u16 = 0x0228;
 
+const META_SETBKCOLOR: u16 = 0x0201;
+
 const META_SETDIBTODEV: u16 = 0x0D33;
+
+const META_SETTEXTCOLOR: u16 = 0x0209;
+
+const META_STRETCHBLT: u16 = 0x0B23;
 
 const META_STRETCHDIB: u16 = 0x0F43;
 
@@ -36,11 +46,57 @@ const GREEN: [u8; 4] = [0x00, 0xFF, 0x00, 0x00];
 
 const RED: [u8; 4] = [0x00, 0x00, 0xFF, 0x00];
 
+/// The colors of a Bitmap16 with 4 bits per pixel.
+const VGA_COLORS: [[u8; 4]; 16] = [
+    BLACK,
+    [0x00, 0x00, 0x80, 0x00],
+    [0x00, 0x80, 0x00, 0x00],
+    [0x00, 0x80, 0x80, 0x00],
+    [0x80, 0x00, 0x00, 0x00],
+    [0x80, 0x00, 0x80, 0x00],
+    [0x80, 0x80, 0x00, 0x00],
+    [0x80, 0x80, 0x80, 0x00],
+    [0xC0, 0xC0, 0xC0, 0x00],
+    RED,
+    GREEN,
+    [0x00, 0xFF, 0xFF, 0x00],
+    BLUE,
+    [0xFF, 0x00, 0xFF, 0x00],
+    [0xFF, 0xFF, 0x00, 0x00],
+    super::WHITE,
+];
+
 /// The color masks for 5 bits of red, 6 bits of green and 5 bits of blue.
 const MASKS_565: [[u8; 4]; 3] =
     [[0x00, 0xF8, 0x00, 0x00], [0xE0, 0x07, 0x00, 0x00], [
         0x1F, 0x00, 0x00, 0x00,
     ]];
+
+/// A bitmap as it is stored in a file.
+struct Bitmap16 {
+    width: i16,
+    height: i16,
+    bits_pixel: u8,
+    bits: Vec<u8>,
+}
+
+impl Bitmap16 {
+    fn header(&self) -> [u8; 10] {
+        let [width, height] = [self.width, self.height].map(i16::to_le_bytes);
+
+        // Type, Width, Height, WidthBytes, Planes, BitsPixel
+        let mut bytes = [0; 10];
+        bytes[2..4].copy_from_slice(&width);
+        bytes[4..6].copy_from_slice(&height);
+        bytes[8] = 1;
+        bytes[9] = self.bits_pixel;
+        bytes
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        [&self.header()[..], &self.bits].concat()
+    }
+}
 
 /// A DIB as it is stored in a file, with a 40-byte BitmapInfoHeader.
 #[derive(Clone)]
@@ -91,6 +147,25 @@ impl Dib {
     }
 }
 
+fn bit_blt(bitmap: &Bitmap16) -> Vec<u8> {
+    let mut params = SRCCOPY.to_le_bytes().to_vec();
+    // YSrc, XSrc, Height, Width, YDest, XDest
+    for value in [0_u16, 0, 10, 10, 0, 0] {
+        params.extend(value.to_le_bytes());
+    }
+    params.extend(bitmap.to_bytes());
+
+    super::record_from_bytes(META_BITBLT, &params)
+}
+
+fn create_bitmap16_brush(bitmap: &Bitmap16) -> Vec<u8> {
+    let mut params = bitmap.header().to_vec();
+    params.extend([0xEE; 4 + 18]); // Rest of the Bitmap16, Reserved
+    params.extend(&bitmap.bits);
+
+    super::record_from_bytes(META_CREATEPATTERNBRUSH, &params)
+}
+
 fn create_dib_brush(color_usage: u16, dib: &[u8]) -> Vec<u8> {
     const BS_DIBPATTERNPT: u16 = 6;
 
@@ -99,6 +174,27 @@ fn create_dib_brush(color_usage: u16, dib: &[u8]) -> Vec<u8> {
             .concat();
 
     super::record_from_bytes(super::META_DIBCREATEPATTERNBRUSH, &params)
+}
+
+/// Fills a rectangle with the selected brush.
+fn pattern_copy() -> Vec<u8> {
+    let mut params = PATCOPY.to_le_bytes().to_vec();
+    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
+    for value in [0_u16, 0, 0, 10, 10, 0, 0] {
+        params.extend(value.to_le_bytes());
+    }
+
+    super::record_from_bytes(META_DIBBITBLT, &params)
+}
+
+/// Sets the text color and the background color.
+fn set_colors(text: [u8; 4], background: [u8; 4]) -> Vec<u8> {
+    let color = |function, [blue, green, red, _]: [u8; 4]| {
+        super::record_from_bytes(function, &[red, green, blue, 0])
+    };
+
+    [color(META_SETTEXTCOLOR, text), color(META_SETBKCOLOR, background)]
+        .concat()
 }
 
 fn set_dib_to_dev(color_usage: u16, dib: &[u8]) -> Vec<u8> {
@@ -110,6 +206,17 @@ fn set_dib_to_dev(color_usage: u16, dib: &[u8]) -> Vec<u8> {
     params.extend(dib);
 
     super::record_from_bytes(META_SETDIBTODEV, &params)
+}
+
+fn stretch_blt(bitmap: &Bitmap16) -> Vec<u8> {
+    let mut params = SRCCOPY.to_le_bytes().to_vec();
+    // SrcHeight, SrcWidth, YSrc, XSrc, DestHeight, DestWidth, YDest, XDest
+    for value in [bitmap.height, bitmap.width, 0, 0, 10, 10, 0, 0] {
+        params.extend(value.to_le_bytes());
+    }
+    params.extend(bitmap.to_bytes());
+
+    super::record_from_bytes(META_STRETCHBLT, &params)
 }
 
 fn stretch_dib(color_usage: u16, dib: &[u8]) -> Vec<u8> {
@@ -174,8 +281,8 @@ fn dib_with_palette_indices() -> Vec<u8> {
     dib
 }
 
-/// Returns the color table of a BMP with a 40-byte header and 1 bit per pixel.
-fn color_table(bmp: &[u8]) -> [[u8; 4]; 2] {
+/// Returns the first two colors of a BMP with a 40-byte header.
+fn first_two_colors(bmp: &[u8]) -> [[u8; 4]; 2] {
     let table = &bmp[BMP_FILE_HEADER_SIZE + INFO_HEADER_SIZE..][..8];
 
     [table[..4].try_into().unwrap(), table[4..].try_into().unwrap()]
@@ -959,12 +1066,6 @@ fn palette_indices_become_colors() {
         },
     ];
 
-    let mut pattern_copy = PATCOPY.to_le_bytes().to_vec();
-    // YSrc, XSrc, Reserved, Height, Width, YDest, XDest
-    pattern_copy.extend(
-        [0_u16, 0, 0, 10, 10, 0, 0].into_iter().flat_map(u16::to_le_bytes),
-    );
-    let pattern_copy = super::record_from_bytes(META_DIBBITBLT, &pattern_copy);
     let setup = [create_palette(&PALETTE), select_palette(0)];
 
     for (i, case) in cases.iter().enumerate() {
@@ -983,7 +1084,7 @@ fn palette_indices_become_colors() {
             ("Raster operation with a brush", vec![
                 brush.clone(),
                 select(1),
-                pattern_copy.clone(),
+                pattern_copy(),
             ]),
             ("FILLREGION", vec![
                 brush,
@@ -1205,7 +1306,7 @@ fn dibs_use_the_selected_palette() {
         let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
             .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
 
-        assert_eq!(color_table(&embedded_bmp(&svg)), expected, "{desc}");
+        assert_eq!(first_two_colors(&embedded_bmp(&svg)), expected, "{desc}");
     }
 }
 
@@ -1231,7 +1332,7 @@ fn pattern_is_defined_once_per_brush_and_colors() {
     let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
         .expect("conversion failed");
     let tables: Vec<_> =
-        embedded_images(&svg).iter().map(|bmp| color_table(bmp)).collect();
+        embedded_images(&svg).iter().map(|bmp| first_two_colors(bmp)).collect();
     let fills = super::rect_attributes(&svg, "fill");
 
     assert_eq!(tables, [[BLACK, BLACK], [RED, GREEN], [BLUE, super::WHITE]]);
@@ -1281,5 +1382,300 @@ fn palette_indices_without_a_palette_are_black() {
         let bitmap = wmf_core::converter::Bitmap::from(dib);
 
         assert_eq!(bitmap.as_slice(), expected_bmp, "{desc}");
+    }
+}
+
+/// A Bitmap16 begins with the top row, and its rows end at a multiple of 2
+/// bytes. A DIB begins with the bottom row, and its rows end at a multiple of 4
+/// bytes.
+#[test]
+fn bitmap16_becomes_a_dib() {
+    struct TestCase {
+        desc: &'static str,
+        bitmap: Bitmap16,
+        /// The pixels of the DIB.
+        data: Vec<u8>,
+    }
+
+    const PALETTE: [[u8; 4]; 4] = [super::WHITE, RED, GREEN, BLUE];
+
+    let case = |desc, (width, height), bits_pixel, bits: &[u8], data: &[u8]| {
+        TestCase {
+            desc,
+            bitmap: Bitmap16 { width, height, bits_pixel, bits: bits.into() },
+            data: data.into(),
+        }
+    };
+    let cases = [
+        case(
+            "1 bit, longer rows",
+            (9, 3),
+            1,
+            &[0x01, 0x80, 0x02, 0x80, 0x03, 0x80],
+            &[0x03, 0x80, 0, 0, 0x02, 0x80, 0, 0, 0x01, 0x80, 0, 0],
+        ),
+        case("1 bit, rows of the same size", (32, 1), 1, &[1, 2, 3, 4], &[
+            1, 2, 3, 4,
+        ]),
+        case(
+            "4 bits, longer rows",
+            (3, 3),
+            4,
+            &[0x12, 0x30, 0x45, 0x60, 0x78, 0x90],
+            &[0x78, 0x90, 0, 0, 0x45, 0x60, 0, 0, 0x12, 0x30, 0, 0],
+        ),
+        case("4 bits, rows of the same size", (8, 1), 4, &[1, 2, 3, 4], &[
+            1, 2, 3, 4,
+        ]),
+        case(
+            "8 bits, longer rows",
+            (1, 3),
+            8,
+            &[1, 0xEE, 2, 0xEE, 3, 0xEE],
+            &[3, 0xEE, 0, 0, 2, 0xEE, 0, 0, 1, 0xEE, 0, 0],
+        ),
+        case("8 bits, rows of the same size", (4, 1), 8, &[1, 2, 3, 4], &[
+            1, 2, 3, 4,
+        ]),
+        case("16 bits, longer rows", (1, 3), 16, &[1, 2, 3, 4, 5, 6], &[
+            5, 6, 0, 0, 3, 4, 0, 0, 1, 2, 0, 0,
+        ]),
+        case("16 bits, rows of the same size", (2, 1), 16, &[1, 2, 3, 4], &[
+            1, 2, 3, 4,
+        ]),
+        case("24 bits, longer rows", (2, 1), 24, &[1, 2, 3, 4, 5, 6], &[
+            1, 2, 3, 4, 5, 6, 0, 0,
+        ]),
+        case(
+            "24 bits, rows of the same size",
+            (1, 3),
+            24,
+            &[1, 2, 3, 0xEE, 4, 5, 6, 0xEE, 7, 8, 9, 0xEE],
+            &[7, 8, 9, 0xEE, 4, 5, 6, 0xEE, 1, 2, 3, 0xEE],
+        ),
+        case(
+            "32 bits, rows of the same size",
+            (1, 3),
+            32,
+            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            &[9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4],
+        ),
+    ];
+
+    let setup = [create_palette(&PALETTE), select_palette(0)];
+
+    for (i, case) in cases.into_iter().enumerate() {
+        let Bitmap16 { width, height, bits_pixel, .. } = case.bitmap;
+        let colors = match bits_pixel {
+            1 => vec![BLACK, super::WHITE],
+            4 => VGA_COLORS.to_vec(),
+            8 => {
+                let mut colors = PALETTE.to_vec();
+                colors.resize(256, BLACK);
+                colors
+            }
+            _ => vec![],
+        };
+        let expected = Dib {
+            width: width.into(),
+            height: height.into(),
+            bit_count: bits_pixel.into(),
+            compression: BI_RGB,
+            image_size: 0,
+            color_used: 0,
+            colors,
+            data: case.data,
+        }
+        .to_bmp();
+
+        // The brush gets slot 1, behind the palette.
+        let brush = create_bitmap16_brush(&case.bitmap);
+
+        for (name, records) in [
+            ("BITBLT", vec![bit_blt(&case.bitmap)]),
+            ("STRETCHBLT", vec![stretch_blt(&case.bitmap)]),
+            ("Selected brush", vec![brush.clone(), select(1), super::draw()]),
+            ("Raster operation with a brush", vec![
+                brush.clone(),
+                select(1),
+                pattern_copy(),
+            ]),
+            ("FILLREGION", vec![
+                brush,
+                super::create_region(1),
+                super::record(META_FILLREGION, &[2, 1]),
+            ]),
+        ] {
+            let desc = format!("case {i}: {}: {name}", case.desc);
+            let wmf = super::wmf(3, &[&setup[..], &records].concat());
+            let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+                .unwrap_or_else(|err| {
+                    panic!("{desc}: conversion failed: {err}")
+                });
+
+            assert_eq!(embedded_bmp(&svg), expected, "{desc}");
+        }
+
+        let bitmap = wmf_core::parser::Bitmap16 {
+            typ: 0,
+            width,
+            height,
+            width_bytes: 0,
+            planes: 1,
+            bits_pixel,
+            bits: case.bitmap.bits,
+        };
+        let converted = wmf_core::converter::Bitmap::try_from(&bitmap);
+
+        // The conversions without a device context do not know the palette.
+        if bits_pixel == 8 {
+            assert_eq!(
+                converted.map_err(|err| err.to_string()).err().as_deref(),
+                Some(
+                    "not supported: bitmap with 8 bits per pixel without a \
+                     palette"
+                ),
+                "case {i}: {}",
+                case.desc,
+            );
+            continue;
+        }
+
+        let converted = converted.expect("conversion failed");
+        let dib = wmf_core::parser::DeviceIndependentBitmap::try_from(bitmap)
+            .expect("conversion failed");
+
+        assert_eq!(converted.as_slice(), expected, "case {i}: {}", case.desc);
+        assert_eq!(
+            wmf_core::converter::Bitmap::from(dib).as_slice(),
+            expected,
+            "case {i}: {}",
+            case.desc,
+        );
+    }
+}
+
+/// A bitmap has the palette and the colors that are set when it is drawn.
+#[test]
+fn bitmap16_uses_the_colors_of_the_device_context() {
+    let bits_1 = Bitmap16 {
+        width: 2,
+        height: 1,
+        bits_pixel: 1,
+        bits: vec![0b0100_0000, 0],
+    };
+    let bits_8 = Bitmap16 { bits_pixel: 8, bits: vec![0, 1], ..bits_1 };
+    let select_second = [
+        create_palette(&[BLUE, super::WHITE]), // Slot 2
+        select_palette(2),
+    ];
+
+    for (desc, bitmap, set_first, set_second, change_back) in [
+        (
+            "1 bit",
+            bits_1,
+            set_colors(RED, GREEN),
+            set_colors(BLUE, super::WHITE),
+            set_colors(RED, GREEN),
+        ),
+        (
+            "8 bits",
+            bits_8,
+            select_palette(0),
+            select_second.concat(),
+            select_palette(0),
+        ),
+    ] {
+        let wmf = super::wmf(3, &[
+            create_palette(&[RED, GREEN]),
+            create_bitmap16_brush(&bitmap),
+            select(1),
+            set_first,
+            super::draw(),
+            bit_blt(&bitmap),
+            set_second,
+            super::draw(),
+            bit_blt(&bitmap),
+            change_back,
+            super::draw(),
+            bit_blt(&bitmap),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
+        let tables: Vec<_> = embedded_images(&svg)
+            .iter()
+            .map(|bmp| first_two_colors(bmp))
+            .collect();
+        let fills = super::rect_attributes(&svg, "fill");
+        let [first, second] = [[RED, GREEN], [BLUE, super::WHITE]];
+
+        // The document begins with the definitions of the brush, one for each
+        // pair of colors.
+        assert_eq!(tables, [first, second, first, second, first], "{desc}");
+        assert_eq!(fills.len(), 3, "{desc}");
+        assert_ne!(fills[0], fills[1], "{desc}");
+        assert_eq!(fills[0], fills[2], "{desc}");
+    }
+}
+
+/// A brush is not defined again if colors change that its bitmap does not use.
+#[test]
+fn patterns_ignore_colors_that_they_do_not_use() {
+    let bitmap16 = |bits_pixel, bits: &[u8]| {
+        create_bitmap16_brush(&Bitmap16 {
+            width: 2,
+            height: 1,
+            bits_pixel,
+            bits: bits.into(),
+        })
+    };
+    let dib = Dib {
+        width: 2,
+        height: 1,
+        bit_count: 1,
+        compression: BI_RGB,
+        image_size: 0,
+        color_used: 0,
+        colors: vec![BLUE, RED],
+        data: vec![0b0100_0000, 0, 0, 0],
+    };
+    let change_colors = set_colors(RED, GREEN);
+    let change_palette =
+        super::set_palette_entries(0, &[BLUE, RED, super::WHITE]);
+
+    for (desc, brush, change) in [
+        ("1 bit, changed palette", bitmap16(1, &[0x40, 0]), &change_palette),
+        ("4 bits, changed colors", bitmap16(4, &[0x12, 0]), &change_colors),
+        ("4 bits, changed palette", bitmap16(4, &[0x12, 0]), &change_palette),
+        ("8 bits, changed colors", bitmap16(8, &[1, 2]), &change_colors),
+        ("24 bits, changed colors", bitmap16(24, &[0; 6]), &change_colors),
+        ("24 bits, changed palette", bitmap16(24, &[0; 6]), &change_palette),
+        (
+            "DIB, changed colors",
+            create_dib_brush(DIB_RGB_COLORS, &dib.to_bytes()),
+            &change_colors,
+        ),
+        (
+            "DIB with palette indexes, changed colors",
+            create_dib_brush(DIB_PAL_COLORS, &dib_with_palette_indices()),
+            &change_colors,
+        ),
+    ] {
+        let wmf = super::wmf(2, &[
+            create_palette(&[RED, GREEN, BLUE]),
+            select_palette(0),
+            brush,
+            select(1),
+            super::draw(),
+            change.clone(),
+            super::draw(),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(wmf.as_slice())
+            .unwrap_or_else(|err| panic!("{desc}: conversion failed: {err}"));
+        let fills = super::rect_attributes(&svg, "fill");
+
+        assert_eq!(embedded_images(&svg).len(), 1, "{desc}");
+        assert_eq!(fills.len(), 2, "{desc}");
+        assert_eq!(fills[0], fills[1], "{desc}");
     }
 }

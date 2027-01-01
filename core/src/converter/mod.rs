@@ -23,7 +23,7 @@ mod svg;
 pub use self::svg::*;
 #[cfg(feature = "svg")]
 use self::{
-    bitmap::{PaletteColors, SharedPalette},
+    bitmap::{BitmapColors, ContextColors, SharedPalette},
     graphics_object::*,
 };
 

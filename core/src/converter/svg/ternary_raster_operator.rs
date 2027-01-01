@@ -1,5 +1,6 @@
 use crate::{
     converter::{
+        Bitmap, BitmapColors,
         log_limit::LogLimit,
         svg::{
             document::Document,
@@ -19,24 +20,31 @@ enum Source {
 
 impl Source {
     /// Convert the source bitmap into a converter::Bitmap, with the colors
-    /// that it takes from `palette`
+    /// that it takes from `context_colors`
     fn into_bitmap(
         self,
-        palette: Option<&crate::converter::SharedPalette>,
+        context_colors: &crate::converter::ContextColors,
         log_limit: &mut LogLimit,
-    ) -> Result<crate::converter::Bitmap, crate::parser::ParseError> {
-        match self {
-            Source::Bitmap16(data) => (&data).try_into(),
-            Source::DeviceIndependentBitmap(data) => {
-                let colors =
-                    crate::converter::PaletteColors::new(&data, palette);
-                if let Some(colors) = &colors {
-                    colors.warn_if_incomplete(log_limit);
-                }
+    ) -> Result<Bitmap, crate::parser::ParseError> {
+        let (bitmap, colors) = match self {
+            Source::Bitmap16(data) => {
+                let colors = BitmapColors::from_bitmap16(&data, context_colors);
 
-                Ok(crate::converter::Bitmap::from_dib(&data, colors.as_ref()))
+                (Bitmap::from_bitmap16(&data, colors.as_ref())?, colors)
             }
+            Source::DeviceIndependentBitmap(data) => {
+                let palette = context_colors.palette.as_deref();
+                let colors = BitmapColors::from_dib(&data, palette);
+
+                (Bitmap::from_dib(&data, colors.as_ref()), colors)
+            }
+        };
+
+        if let Some(colors) = colors {
+            colors.warn_if_incomplete(log_limit);
         }
+
+        Ok(bitmap)
     }
 
     /// Returns the width and the height in pixels
@@ -61,22 +69,25 @@ pub struct TernaryRasterOperator {
     operation: TernaryRasterOperation,
     destination: Destination,
     brush: Arc<crate::parser::Brush>,
-    palette: Option<Arc<crate::converter::SharedPalette>>,
+    context_colors: crate::converter::ContextColors,
     source: Option<Source>,
     source_part: Option<SourcePart>,
 }
 
 impl TernaryRasterOperator {
+    /// Create an operator whose bitmaps, including the one of the brush, refer
+    /// to `context_colors`
     pub fn new(
         operation: TernaryRasterOperation,
         destination: Destination,
         brush: Arc<crate::parser::Brush>,
+        context_colors: crate::converter::ContextColors,
     ) -> Self {
         Self {
             operation,
             destination,
             brush,
-            palette: None,
+            context_colors,
             source: None,
             source_part: None,
         }
@@ -140,20 +151,9 @@ impl TernaryRasterOperator {
         Some(Node::new("g").add(source).add(pattern))
     }
 
-    /// Sets the palette that the bitmaps and the brush refer to
-    pub fn palette(
-        mut self,
-        palette: Option<Arc<crate::converter::SharedPalette>>,
-    ) -> Self {
-        self.palette = palette;
-        self
-    }
-
     /// Generate a rectangle filled with the pattern brush
     fn pattern_rect(&self, document: &mut Document) -> Node {
-        let fill = document.fill(&self.brush, self.palette.as_deref());
-
-        self.rect(fill)
+        self.rect(document.fill(&self.brush, &self.context_colors))
     }
 
     fn rect(&self, fill: impl Into<Cow<'static, str>>) -> Node {
@@ -282,13 +282,13 @@ impl TernaryRasterOperator {
         self
     }
 
-    /// Render the source bitmap as an image, unless it has a depth that
-    /// cannot be drawn
+    /// Render the source bitmap as an image, or log a warning if it cannot be
+    /// drawn
     fn source_image(&mut self, log_limit: &mut LogLimit) -> Option<Node> {
         let source = self.source.take()?;
         let size = source.size();
 
-        match source.into_bitmap(self.palette.as_deref(), log_limit) {
+        match source.into_bitmap(&self.context_colors, log_limit) {
             Ok(bitmap) => Some(self.destination.image(
                 bitmap.as_data_url(),
                 size,
