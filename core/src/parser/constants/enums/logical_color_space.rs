@@ -5,6 +5,11 @@
 /// The LogicalColorSpaceV5 Enumeration is used to specify where to find color
 /// profile information for a DeviceIndependentBitmap (DIB) Object that has a
 /// header of type BitmapV5Header Object.
+///
+/// Both enumerations are one type here, because the ColorSpaceType field of a
+/// BitmapV5Header can hold a value of either. The parser therefore also accepts
+/// the values of LogicalColorSpaceV5 in a BitmapV4Header, LogColorSpace or
+/// LogColorSpaceW Object, for which MS-WMF does not allow them.
 #[derive(
     Clone,
     Copy,

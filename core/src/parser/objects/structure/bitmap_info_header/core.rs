@@ -21,6 +21,13 @@ pub struct BitmapInfoHeaderCore {
     /// BitCount (2 bytes): A 16-bit unsigned integer that defines the
     /// format of each pixel, and the maximum number of colors in the DIB.
     /// This value MUST be in the BitCount Enumeration.
+    ///
+    /// MS-WMF allows every value of the enumeration, but the parser only
+    /// accepts 1, 4, 8 and 24 bits, because [Windows allows no others]. A
+    /// header that is made from a Bitmap16 Object can also have 0, 16 or 32
+    /// bits.
+    ///
+    /// [Windows allows no others]: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapcoreheader
     pub bit_count: crate::parser::BitCount,
 }
 
@@ -55,6 +62,8 @@ impl BitmapInfoHeaderCore {
             });
         }
 
+        // `Colors::parse` relies on this check: it calls
+        // `BitmapInfoHeader::color_used`, which overflows for 32 bits.
         if !matches!(
             bit_count,
             crate::parser::BitCount::BI_BITCOUNT_1
