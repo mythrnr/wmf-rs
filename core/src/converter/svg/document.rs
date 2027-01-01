@@ -23,6 +23,7 @@ pub struct Document {
     /// The weak reference keeps the address from being used again for another
     /// brush, without keeping the bitmap.
     fills: BTreeMap<usize, (Weak<Brush>, String)>,
+    log_limit: crate::converter::log_limit::LogLimit,
     max_bytes: usize,
     max_repeated_scans: usize,
     /// The outlines of the regions, by address like `fills`. An outline has
@@ -39,6 +40,7 @@ impl Default for Document {
             definition_count: 0,
             elements: String::new(),
             fills: BTreeMap::new(),
+            log_limit: crate::converter::log_limit::LogLimit::default(),
             max_bytes: Self::MAX_BYTES,
             max_repeated_scans: Self::MAX_REPEATED_SCANS,
             outlines: BTreeMap::new(),
@@ -148,22 +150,34 @@ impl Document {
     /// Returns the value of the `fill` attribute that paints with `brush`.
     ///
     /// A pattern can embed a large bitmap, so it is defined once per brush,
-    /// no matter how often the brush is used.
+    /// no matter how often the brush is used. A brush whose bitmap cannot be
+    /// drawn paints nothing.
     pub fn fill(&mut self, brush: &Arc<Brush>) -> String {
         let address = Arc::as_ptr(brush).addr();
         if let Some((_, fill)) = self.fills.get(&address) {
             return fill.clone();
         }
 
-        match Fill::from(brush.as_ref()) {
-            Fill::Pattern { pattern } => {
-                let fill = url_string(&self.define_with_id("defs", pattern));
-                self.fills
-                    .insert(address, (Arc::downgrade(brush), fill.clone()));
-                fill
+        let fill = match Fill::try_from(brush.as_ref()) {
+            Ok(Fill::Pattern { pattern }) => {
+                url_string(&self.define_with_id("defs", pattern))
             }
-            Fill::Value { value } => value,
-        }
+            Ok(Fill::Value { value }) => return value,
+            Err(err) => {
+                if self.log_limit.allow() {
+                    warn!(
+                        %err,
+                        "pattern brush is skipped because its bitmap cannot \
+                         be drawn",
+                    );
+                }
+
+                Fill::NONE.to_owned()
+            }
+        };
+        self.fills.insert(address, (Arc::downgrade(brush), fill.clone()));
+
+        fill
     }
 
     /// Returns the reference to the outline of `region` if it was defined for
@@ -221,6 +235,8 @@ enum Fill {
 }
 
 impl Fill {
+    const NONE: &str = "none";
+
     fn image_pattern(
         bitmap: &crate::converter::Bitmap,
         width: String,
@@ -252,9 +268,11 @@ impl Fill {
     }
 }
 
-impl From<&Brush> for Fill {
-    fn from(v: &Brush) -> Self {
-        match v {
+impl TryFrom<&Brush> for Fill {
+    type Error = crate::parser::ParseError;
+
+    fn try_from(v: &Brush) -> Result<Self, Self::Error> {
+        let fill = match v {
             Brush::DIBPatternPT { brush_hatch, .. } => {
                 let header = &brush_hatch.dib_header_info;
 
@@ -301,7 +319,7 @@ impl From<&Brush> for Fill {
             }
             Brush::Pattern { brush_hatch } => Fill::Pattern {
                 pattern: Self::image_pattern(
-                    &brush_hatch.into(),
+                    &brush_hatch.try_into()?,
                     brush_hatch.width.to_string(),
                     brush_hatch.height.to_string(),
                 ),
@@ -309,8 +327,10 @@ impl From<&Brush> for Fill {
             Brush::Solid { color_ref } => {
                 Fill::Value { value: css_color_from_color_ref(color_ref) }
             }
-            Brush::Null => Fill::Value { value: "none".to_owned() },
-        }
+            Brush::Null => Fill::Value { value: Self::NONE.to_owned() },
+        };
+
+        Ok(fill)
     }
 }
 

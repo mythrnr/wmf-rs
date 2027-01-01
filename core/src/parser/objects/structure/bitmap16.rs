@@ -22,7 +22,7 @@ pub struct Bitmap16 {
     pub planes: u8,
     /// BitsPixel (1 byte): An 8-bit unsigned integer that defines the number
     /// of adjacent color bits on each plane.
-    pub bits_pixel: crate::parser::BitCount,
+    pub bits_pixel: u8,
     /// Bits (variable): A variable length array of bytes that defines the
     /// bitmap pixel data. The length of this field in bytes can be computed as
     /// follows.
@@ -71,16 +71,9 @@ impl Bitmap16 {
         let height = read_field(buf, &mut consumed_bytes)?;
         let width_bytes = read_field(buf, &mut consumed_bytes)?;
         let planes: u8 = read_field(buf, &mut consumed_bytes)?;
-        let bits_pixel: u8 = read_field(buf, &mut consumed_bytes)?;
+        let bits_pixel = read_field(buf, &mut consumed_bytes)?;
 
         crate::parser::ParseError::expect_eq("planes", planes, 0x01_u8)?;
-
-        let (bits_pixel, _) = {
-            let u16_bytes = u16::from(bits_pixel).to_le_bytes();
-            let mut b = &u16_bytes[..];
-
-            crate::parser::BitCount::parse(&mut b)?
-        };
 
         Ok((
             Self {
@@ -116,7 +109,7 @@ impl Bitmap16 {
         // Widen to i32 to prevent overflow.
         // Spec: (((Width * BitsPixel + 15) >> 4) << 1) * Height
         let w = i32::from(self.width);
-        let bp = i32::from(u16::from(self.bits_pixel));
+        let bp = i32::from(self.bits_pixel);
         let h = i32::from(self.height);
 
         let row_words = (w.saturating_mul(bp).saturating_add(15)) >> 4;
@@ -124,27 +117,53 @@ impl Bitmap16 {
 
         row_bytes.saturating_mul(h).unsigned_abs() as usize
     }
+
+    /// Returns what a DIB with the same bits needs besides them. A Bitmap16
+    /// has no color table.
+    pub(crate) fn dib_header_and_colors(
+        &self,
+    ) -> Result<
+        (crate::parser::BitmapInfoHeader, crate::parser::Colors),
+        crate::parser::ParseError,
+    > {
+        Ok((self.try_into()?, crate::parser::Colors::Null))
+    }
 }
 
-impl From<&Bitmap16> for crate::parser::BitmapInfoHeader {
-    fn from(v: &Bitmap16) -> Self {
-        Self::Core(crate::parser::BitmapInfoHeaderCore {
+/// Fails if BitsPixel is not a value of the BitCount Enumeration, because a DIB
+/// cannot have another depth.
+impl TryFrom<&Bitmap16> for crate::parser::BitmapInfoHeader {
+    type Error = crate::parser::ParseError;
+
+    fn try_from(v: &Bitmap16) -> Result<Self, Self::Error> {
+        let bit_count = crate::parser::BitCount::from_repr(v.bits_pixel.into())
+            .ok_or_else(|| crate::parser::ParseError::NotSupported {
+                cause: format!("DIB with {} bits per pixel", v.bits_pixel)
+                    .into(),
+            })?;
+
+        Ok(Self::Core(crate::parser::BitmapInfoHeaderCore {
             header_size: crate::parser::BitmapInfoHeaderCore::HEADER_SIZE,
             width: v.width as u16,
             height: v.height as u16,
             planes: v.planes.into(),
-            bit_count: v.bits_pixel,
-        })
+            bit_count,
+        }))
     }
 }
 
-impl From<Bitmap16> for crate::parser::DeviceIndependentBitmap {
-    fn from(v: Bitmap16) -> Self {
-        Self {
-            dib_header_info: (&v).into(),
-            colors: crate::parser::Colors::Null,
+/// Fails for the same depths as the conversion into a `BitmapInfoHeader`.
+impl TryFrom<Bitmap16> for crate::parser::DeviceIndependentBitmap {
+    type Error = crate::parser::ParseError;
+
+    fn try_from(v: Bitmap16) -> Result<Self, Self::Error> {
+        let (dib_header_info, colors) = v.dib_header_and_colors()?;
+
+        Ok(Self {
+            dib_header_info,
+            colors,
             bitmap_buffer: crate::parser::BitmapBuffer { a_data: v.bits },
-        }
+        })
     }
 }
 
@@ -152,8 +171,7 @@ impl From<Bitmap16> for crate::parser::DeviceIndependentBitmap {
 mod tests {
     use super::*;
 
-    /// Builds a minimal Bitmap16 header (no `bits`) with valid planes and
-    /// a bit_count that resolves to a known `BitCount` variant.
+    /// Builds a minimal Bitmap16 header (no `bits`) with valid planes.
     fn build_header(width: i16, height: i16, bits_pixel: u8) -> Vec<u8> {
         let mut data = Vec::new();
         data.extend_from_slice(&0_i16.to_le_bytes()); // typ
@@ -167,16 +185,13 @@ mod tests {
 
     #[test]
     fn parse_without_bits_ok() {
-        // bits_pixel = 0x01 -> BitCount::BI_BITCOUNT_1.
         let data = build_header(8, 4, 0x01);
         let mut reader = &data[..];
         let (b, consumed) = Bitmap16::parse_without_bits(&mut reader).unwrap();
         assert_eq!(b.width, 8);
         assert_eq!(b.height, 4);
         assert_eq!(b.planes, 0x01);
-        assert!(
-            matches!(b.bits_pixel, crate::parser::BitCount::BI_BITCOUNT_1,)
-        );
+        assert_eq!(b.bits_pixel, 1);
         assert_eq!(consumed, 10);
     }
 
@@ -194,7 +209,7 @@ mod tests {
 
     #[test]
     fn parse_full_bitmap_includes_bits() {
-        // BI_BITCOUNT_3 = 8 bpp, 2x2 image: row stride padded to a 16-bit
+        // 8 bpp, 2x2 image: row stride padded to a 16-bit
         // boundary makes 2 bytes/row, 4 bytes total.
         let mut data = build_header(2, 2, 0x08);
         data.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
@@ -213,9 +228,116 @@ mod tests {
             height: 2,
             width_bytes: 4,
             planes: 1,
-            bits_pixel: crate::parser::BitCount::BI_BITCOUNT_3,
+            bits_pixel: 8,
             bits: vec![],
         };
         assert_eq!(bm.calc_length(), 8);
+    }
+
+    /// The size of the bits follows from the depth, whether a DIB can have
+    /// that depth or not.
+    #[test]
+    fn parse_reads_any_depth() {
+        // (BitsPixel, size of the bits of 5x2 pixels)
+        for (bits_pixel, size) in [
+            (0, 0),
+            (1, 4),
+            (2, 4),
+            (15, 20),
+            (16, 20),
+            (24, 32),
+            (32, 40),
+            (255, 320),
+        ] {
+            let mut data = build_header(5, 2, bits_pixel);
+            data.extend((0..size).map(|i| (i % 251) as u8));
+            data.push(0xEE);
+            let mut reader = &data[..];
+            let (bitmap, consumed) = Bitmap16::parse(&mut reader).unwrap();
+
+            assert_eq!(bitmap.bits_pixel, bits_pixel);
+            assert_eq!(bitmap.calc_length(), size, "{bits_pixel}");
+            assert_eq!(bitmap.bits, data[10..10 + size], "{bits_pixel}");
+            assert_eq!(consumed, 10 + size, "{bits_pixel}");
+            assert_eq!(reader, [0xEE], "{bits_pixel}");
+        }
+    }
+
+    #[test]
+    fn parse_truncated() {
+        let mut data = build_header(5, 2, 2);
+        data.extend([0x01, 0x02, 0x03, 0x04]);
+
+        assert!(Bitmap16::parse(&mut &data[..]).is_ok());
+        for len in 0..data.len() {
+            let err = Bitmap16::parse(&mut &data[..len]).unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{len} bytes: {err:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn dibs_need_a_depth_of_bit_count() {
+        use crate::parser::Colors;
+
+        for (bits_pixel, expected) in [
+            (0, Ok(crate::parser::BitCount::BI_BITCOUNT_0)),
+            (1, Ok(crate::parser::BitCount::BI_BITCOUNT_1)),
+            (2, Err("not supported: DIB with 2 bits per pixel")),
+            (4, Ok(crate::parser::BitCount::BI_BITCOUNT_2)),
+            (8, Ok(crate::parser::BitCount::BI_BITCOUNT_3)),
+            (15, Err("not supported: DIB with 15 bits per pixel")),
+            (16, Ok(crate::parser::BitCount::BI_BITCOUNT_4)),
+            (24, Ok(crate::parser::BitCount::BI_BITCOUNT_5)),
+            (32, Ok(crate::parser::BitCount::BI_BITCOUNT_6)),
+            (255, Err("not supported: DIB with 255 bits per pixel")),
+        ] {
+            let bitmap = Bitmap16 {
+                typ: 0,
+                width: 3,
+                height: 2,
+                width_bytes: 4,
+                planes: 1,
+                bits_pixel,
+                bits: vec![1, 2, 3],
+            };
+            let bit_count = |header| {
+                let crate::parser::BitmapInfoHeader::Core(core) = header else {
+                    panic!("{bits_pixel}: {header:?}");
+                };
+
+                assert_eq!(
+                    (core.header_size, core.width, core.height),
+                    (12, 3, 2),
+                );
+                assert_eq!(core.planes, 1);
+                core.bit_count
+            };
+            let expected = expected.map_err(ToOwned::to_owned);
+            let message = |err: crate::parser::ParseError| err.to_string();
+
+            assert_eq!(
+                crate::parser::BitmapInfoHeader::try_from(&bitmap)
+                    .map(bit_count)
+                    .map_err(message),
+                expected,
+            );
+            assert_eq!(
+                crate::parser::DeviceIndependentBitmap::try_from(bitmap)
+                    .map(|dib| {
+                        assert!(matches!(dib.colors, Colors::Null));
+                        assert_eq!(dib.bitmap_buffer.a_data, [1, 2, 3]);
+                        bit_count(dib.dib_header_info)
+                    })
+                    .map_err(message),
+                expected,
+            );
+        }
     }
 }

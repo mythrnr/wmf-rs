@@ -877,6 +877,109 @@ fn clipping_and_mapping() {
     ]);
 }
 
+/// A bitmap with a depth that no DIB can have is left out, as if its record did
+/// not exist.
+#[test]
+fn bitmaps_of_other_depths_are_skipped() {
+    use RecordType::META_BITBLT;
+    use TernaryRasterOperation as Rop;
+
+    let convert = |record: Vec<u8>| {
+        let data = super::wmf(1, &[
+            super::draw(),
+            create_dib_brush(),
+            select(0),
+            record,
+            // YEnd, XEnd
+            super::record(RecordType::META_LINETO as u16, &[70, 80]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+
+        String::from_utf8(svg).expect("SVG is not UTF-8")
+    };
+    // YSrc, XSrc, Height, Width, YDest, XDest
+    let bit_blt = |operation, bitmap: &[u8]| {
+        raster(META_BITBLT, operation, &[0, 0, 10, 20, 30, 40], bitmap)
+    };
+    // SrcHeight, SrcWidth, then as META_BITBLT
+    let stretch_blt = |operation, bitmap: &[u8]| {
+        raster(
+            RecordType::META_STRETCHBLT,
+            operation,
+            &[1, 2, 0, 0, 10, 20, 30, 40],
+            bitmap,
+        )
+    };
+    // Type, Width, Height, WidthBytes, Planes and BitsPixel, Bits
+    let unsupported = words(&[0, 2, 1, 2, 0x0201, 0]);
+    let supported = bitmap16();
+    let without_record = convert(record(RecordType::META_SETRELABS, &[]));
+
+    for operation in [
+        Rop::MERGECOPY,
+        Rop::MERGEPAINT,
+        Rop::NOTSRCCOPY,
+        Rop::NOTSRCERASE,
+        Rop::PATPAINT,
+        Rop::SRCAND,
+        Rop::SRCCOPY,
+        Rop::SRCERASE,
+        Rop::SRCINVERT,
+        Rop::SRCPAINT,
+    ] {
+        for record in [
+            bit_blt(operation, &unsupported),
+            stretch_blt(operation, &unsupported),
+        ] {
+            assert_eq!(convert(record), without_record, "{operation:?}");
+        }
+    }
+
+    // These do not need the source.
+    for operation in [Rop::BLACKNESS, Rop::PATCOPY] {
+        let expected = convert(bit_blt(operation, &supported));
+
+        assert_ne!(expected, without_record, "{operation:?}");
+        for record in [
+            bit_blt(operation, &unsupported),
+            stretch_blt(operation, &unsupported),
+        ] {
+            assert_eq!(convert(record), expected, "{operation:?}");
+        }
+    }
+}
+
+/// A pattern brush with a bitmap of a depth that no DIB can have fills nothing,
+/// like a brush of BS_NULL.
+#[test]
+fn pattern_brushes_of_other_depths_paint_nothing() {
+    const BS_NULL: i16 = 1;
+
+    let mut params = words(&[0, 2, 1, 2, 0x0201]);
+    params.extend([0xEE; 4 + 18]); // Rest of the Bitmap16, Reserved
+    params.extend([0xE4, 0]); // Pattern
+    let unsupported =
+        record_from_bytes(RecordType::META_CREATEPATTERNBRUSH as u16, &params);
+
+    let [actual, expected] =
+        [unsupported, create_brush(BS_NULL, 0)].map(|brush| {
+            let data = super::wmf(1, &[
+                brush,
+                select(0),
+                super::draw(),
+                super::draw(),
+            ]);
+            let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+                .expect("conversion failed");
+
+            String::from_utf8(svg).expect("SVG is not UTF-8")
+        });
+
+    assert_eq!(expected.matches(r#"fill="none""#).count(), 2, "{expected}");
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn raster_operations() {
     use RecordType::{META_BITBLT, META_PATBLT};
