@@ -1418,6 +1418,15 @@ fn texts() {
             ),
         ),
         case(
+            "Distances that end within a double-byte character",
+            &shift_jis,
+            &[],
+            ext_text_out(&japanese, 0, &[1, 20, 3]),
+            Ok(
+                r##"<svg viewBox="0 0 84 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="70"><tspan>あ</tspan><tspan x="81">い</tspan><tspan x="84">c</tspan></text></svg>"##,
+            ),
+        ),
+        case(
             "Distances of symbols",
             &symbol,
             &[],
@@ -1460,6 +1469,15 @@ fn texts() {
             ext_text_out(b"a\0b", 0, &[5, 6, 7]),
             Ok(
                 r##"<svg viewBox="0 0 78 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="71">b</tspan></text></svg>"##,
+            ),
+        ),
+        case(
+            "Distances that end within null characters",
+            &FONT,
+            &[],
+            ext_text_out(b"a\0\0b", 0, &[5, 6]),
+            Ok(
+                r##"<svg viewBox="0 0 71 70" xmlns="http://www.w3.org/2000/svg"><text fill="#000000" font-family="&apos;Arial&apos;" font-size="20" font-weight="400" id="elem3" text-anchor="start" x="60" y="66"><tspan>a</tspan><tspan x="71">b</tspan></text></svg>"##,
             ),
         ),
         case(
