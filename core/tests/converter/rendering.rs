@@ -671,6 +671,10 @@ fn brushes() {
 fn regions() {
     use RecordType::META_SELECTCLIPREGION;
 
+    // From (-50, -40) to (50, 40)
+    const AROUND_ORIGIN: &[(u16, u16, &[[u16; 2]])] =
+        &[(65496, 0, &[[65486, 0], [0, 50]]), (0, 40, &[[65486, 50]])];
+
     let case = |desc, record, expected| TestCase {
         desc,
         // Slots: region with scans, region without scans, brush, font
@@ -693,7 +697,7 @@ fn regions() {
             "Paint",
             record(RecordType::META_PAINTREGION, &[0]),
             Ok(
-                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+                r##"<svg viewBox="-25536 0 25566 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M -25536 10 L -15536 10 L -15536 40 L -25536 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
             ),
         ),
         case(
@@ -723,7 +727,18 @@ fn regions() {
             "Fill",
             record(RecordType::META_FILLREGION, &[0, 2]),
             Ok(
-                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+                r##"<svg viewBox="-25536 0 25566 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M -25536 10 L -15536 10 L -15536 40 L -25536 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Fill around the origin",
+            [
+                create_region(AROUND_ORIGIN),
+                record(RecordType::META_FILLREGION, &[4, 2]),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="-50 -40 100 80" xmlns="http://www.w3.org/2000/svg"><defs><path d="M -50 -40 L 0 -40 L 0 0 L -50 0 Z M 0 -40 L 50 -40 L 50 0 L 0 0 Z M -50 0 L 50 0 L 50 40 L -50 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem7" stroke="none"></use></svg>"##,
             ),
         ),
         case(

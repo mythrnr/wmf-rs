@@ -1,6 +1,10 @@
 use crate::imports::*;
 
 /// The Scan Object specifies a collection of scanlines.
+///
+/// MS-WMF defines the coordinates of scans and scanlines as unsigned integers,
+/// but the BoundingRectangle around them is signed, and Wine reads them as
+/// signed integers, too. The converter does the same: 65486 is -50.
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_field_names)]
 pub struct Scan {

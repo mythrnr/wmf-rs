@@ -222,15 +222,6 @@ impl SVGPlayer {
         Self::normalized_rect(&p1, &p2)
     }
 
-    /// Like `convert_point`, but for coordinates that can be too large for an
-    /// i16.
-    fn convert_unsigned_point(&mut self, x: u16, y: u16) -> PointS {
-        self.convert_point(
-            i16::try_from(x).unwrap_or(i16::MAX),
-            i16::try_from(y).unwrap_or(i16::MAX),
-        )
-    }
-
     /// Returns the part of `dib` that begins at (`x`, `y`). The origin of a
     /// bitmap whose rows are stored from the bottom up is its lower left
     /// corner.
@@ -458,10 +449,13 @@ impl SVGPlayer {
         let mut data = Data::new();
 
         for scan in &region.a_scans {
-            for scan_line in &scan.scan_lines {
-                let tl = self.convert_unsigned_point(scan_line.left, scan.top);
-                let br =
-                    self.convert_unsigned_point(scan_line.right, scan.bottom);
+            let [top, bottom] = [scan.top, scan.bottom].map(u16::cast_signed);
+
+            for line in &scan.scan_lines {
+                let [left, right] =
+                    [line.left, line.right].map(u16::cast_signed);
+                let tl = self.convert_point(left, top);
+                let br = self.convert_point(right, bottom);
 
                 data = Self::add_rect_outline(data, &tl, &br);
             }
