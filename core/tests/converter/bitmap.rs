@@ -29,6 +29,7 @@ const META_DIBSTRETCHBLT: u16 = 0x0B41;
 const META_FILLREGION: u16 = 0x0228;
 
 const META_SETBKCOLOR: u16 = 0x0201;
+const META_SETBKMODE: u16 = 0x0102;
 
 const META_SETDIBTODEV: u16 = 0x0D33;
 
@@ -1744,6 +1745,10 @@ fn patterns_ignore_colors_that_they_do_not_use() {
         data: vec![0b0100_0000, 0, 0, 0],
     };
     let change_colors = set_colors(RED, GREEN);
+    // OPAQUE
+    let change_colors_and_mode =
+        [change_colors.as_slice(), &super::record(META_SETBKMODE, &[2])]
+            .concat();
     let change_palette =
         super::set_palette_entries(0, &[BLUE, RED, super::WHITE]);
 
@@ -1763,6 +1768,16 @@ fn patterns_ignore_colors_that_they_do_not_use() {
             "DIB with palette indexes, changed colors",
             create_dib_brush(DIB_PAL_COLORS, &dib_with_palette_indices()),
             &change_colors,
+        ),
+        (
+            "24 bits, changed colors and mode",
+            bitmap16(24, &[0; 6]),
+            &change_colors_and_mode,
+        ),
+        (
+            "DIB, changed colors and mode",
+            create_dib_brush(DIB_RGB_COLORS, &dib.to_bytes()),
+            &change_colors_and_mode,
         ),
     ] {
         let wmf = super::wmf(2, &[

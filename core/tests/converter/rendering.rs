@@ -658,6 +658,17 @@ fn brushes() {
             ),
         ),
         case(
+            "Hatch with the background mode OPAQUE",
+            [
+                create_brush(BS_HATCHED, 4),
+                record(RecordType::META_SETBKMODE, &[2]),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><pattern height="10" id="defs0" patternContentUnits="userSpaceOnUse" patternUnits="userSpaceOnUse" width="10" x="0" y="0"><g><rect fill="#FFFFFF" height="10" width="10"></rect><path d="M 0 0.5 L 10 0.5 M 0.5 0 L 0.5 10" stroke="#123456"></path></g></pattern></defs><rect fill="url(#defs0)" fill-rule="evenodd" height="20" id="elem4" stroke="#000000" stroke-dasharray="none" stroke-linecap="butt" stroke-linejoin="miter" stroke-opacity="1.00" stroke-width="1" width="20" x="10" y="20"></rect></svg>"##,
+            ),
+        ),
+        case(
             "Bitmap16 pattern",
             create_bitmap16_brush(),
             Ok(

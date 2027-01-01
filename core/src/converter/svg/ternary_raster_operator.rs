@@ -68,8 +68,7 @@ pub struct TernaryRasterOperator {
 }
 
 impl TernaryRasterOperator {
-    /// Create an operator whose bitmaps, including the one of the brush, refer
-    /// to `context_colors`
+    /// Create an operator whose brush and bitmaps refer to `context_colors`
     pub fn new(
         operation: TernaryRasterOperation,
         destination: crate::converter::svg::placement::Destination,

@@ -512,11 +512,14 @@ impl BitmapColors {
     }
 }
 
-/// The colors of a device context that bitmaps can refer to.
+/// The colors of a device context that brushes and bitmaps can refer to.
 #[cfg(feature = "svg")]
 #[derive(Clone, Debug)]
 pub struct ContextColors {
     pub background: ColorRef,
+    /// The color that fills the gaps of a hatched brush, or `None` if what is
+    /// drawn below shows through them
+    pub hatch_background: Option<ColorRef>,
     pub palette: Option<Arc<SharedPalette>>,
     pub text: ColorRef,
 }
