@@ -1,4 +1,4 @@
-use crate::imports::*;
+use crate::{imports::*, parser::ClipPrecision};
 
 /// The Font object specifies the attributes of a logical font.
 #[derive(Clone, Debug)]
@@ -81,7 +81,10 @@ pub struct Font {
     /// characters that are partially outside the clipping region. It MUST be a
     /// combination of one or more of the bit settings in the ClipPrecision
     /// Flags.
-    pub clip_precision: crate::parser::ClipPrecision,
+    ///
+    /// CLIP_DEFAULT_PRECIS has no bit of its own, so it is only in the set if
+    /// no other flag is. Undefined bits are dropped.
+    pub clip_precision: BTreeSet<ClipPrecision>,
     /// Quality (1 byte): An 8-bit unsigned integer that defines the output
     /// quality. The output quality defines how carefully to attempt to match
     /// the logical font attributes to those of an actual physical font. It
@@ -136,18 +139,8 @@ impl Font {
                 crate::parser::OutPrecision::OUT_DEFAULT_PRECIS,
             )
         })?;
-        let clip_precision = read_with(
-            buf,
-            &mut consumed_bytes,
-            // The flags can be combined, but only a single one has a value
-            // here.
-            |b| {
-                crate::parser::ClipPrecision::parse_or(
-                    b,
-                    crate::parser::ClipPrecision::CLIP_DEFAULT_PRECIS,
-                )
-            },
-        )?;
+        let clip_precision =
+            Self::read_clip_precision(buf, &mut consumed_bytes)?;
         let quality = read_with(buf, &mut consumed_bytes, |b| {
             crate::parser::FontQuality::parse_or(
                 b,
@@ -266,6 +259,37 @@ impl Font {
 
         Ok(v == 0x01)
     }
+
+    /// Reads the combined ClipPrecision Flags. Undefined bits are no error,
+    /// because nothing is drawn with the flags and an error would make the
+    /// whole file unreadable.
+    fn read_clip_precision<R: crate::Read>(
+        buf: &mut R,
+        consumed_bytes: &mut usize,
+    ) -> Result<BTreeSet<ClipPrecision>, crate::parser::ParseError> {
+        use strum::IntoEnumIterator;
+
+        let value: u8 =
+            crate::parser::records::read_field(buf, consumed_bytes)?;
+        let mut flags = ClipPrecision::iter()
+            .filter(|flag| value & (*flag as u8) != 0)
+            .collect::<BTreeSet<_>>();
+        let undefined_bits =
+            flags.iter().fold(value, |bits, flag| bits & !(*flag as u8));
+
+        if undefined_bits != 0 {
+            debug!(
+                undefined_bits = %format_args!("{undefined_bits:#04X}"),
+                "undefined ClipPrecision Flags are dropped",
+            );
+        }
+
+        if flags.is_empty() {
+            flags.insert(ClipPrecision::CLIP_DEFAULT_PRECIS);
+        }
+
+        Ok(flags)
+    }
 }
 
 #[cfg(test)]
@@ -301,19 +325,19 @@ mod tests {
     /// make the file unreadable.
     #[test]
     fn unknown_values_fall_back_to_the_default() {
-        use crate::parser::{
-            CharacterSet, ClipPrecision, FamilyFont, FontQuality, OutPrecision,
-        };
+        use crate::parser::{FamilyFont, OutPrecision};
 
         let mut data = build_font(b"Arial");
-        // CLIP_STROKE_PRECIS and CLIP_LH_ANGLES are combined.
-        data[13..18].copy_from_slice(&[0xFE, 0x0B, 0x12, 0x06, 0xF2]);
+        data[13..18].copy_from_slice(&[0xFE, 0x0B, 0x0C, 0x06, 0xF2]);
         let (font, consumed) = Font::parse(&mut &data[..]).unwrap();
 
-        assert_eq!(font.charset, CharacterSet::DEFAULT_CHARSET);
+        assert_eq!(font.charset, crate::parser::CharacterSet::DEFAULT_CHARSET);
         assert_eq!(font.out_precision, OutPrecision::OUT_DEFAULT_PRECIS);
-        assert_eq!(font.clip_precision, ClipPrecision::CLIP_DEFAULT_PRECIS);
-        assert_eq!(font.quality, FontQuality::DEFAULT_QUALITY);
+        assert_eq!(
+            font.clip_precision,
+            BTreeSet::from([ClipPrecision::CLIP_DEFAULT_PRECIS]),
+        );
+        assert_eq!(font.quality, crate::parser::FontQuality::DEFAULT_QUALITY);
         assert_eq!(font.pitch_and_family.family, FamilyFont::FF_DONTCARE);
         assert_eq!(font.facename, "Arial");
         assert_eq!(consumed, data.len());
@@ -321,19 +345,85 @@ mod tests {
 
     #[test]
     fn known_values_are_kept() {
-        use crate::parser::{
-            CharacterSet, ClipPrecision, FamilyFont, FontQuality, OutPrecision,
-        };
+        use crate::parser::{FamilyFont, OutPrecision};
 
         let mut data = build_font(b"Arial");
         data[13..18].copy_from_slice(&[0xA1, 0x04, 0x10, 0x05, 0x22]);
         let (font, _) = Font::parse(&mut &data[..]).unwrap();
 
-        assert_eq!(font.charset, CharacterSet::GREEK_CHARSET);
+        assert_eq!(font.charset, crate::parser::CharacterSet::GREEK_CHARSET);
         assert_eq!(font.out_precision, OutPrecision::OUT_TT_PRECIS);
-        assert_eq!(font.clip_precision, ClipPrecision::CLIP_LH_ANGLES);
-        assert_eq!(font.quality, FontQuality::CLEARTYPE_QUALITY);
+        assert_eq!(
+            font.clip_precision,
+            BTreeSet::from([ClipPrecision::CLIP_LH_ANGLES]),
+        );
+        assert_eq!(font.quality, crate::parser::FontQuality::CLEARTYPE_QUALITY);
         assert_eq!(font.pitch_and_family.family, FamilyFont::FF_SWISS);
+    }
+
+    /// Undefined bits are dropped, and the default is only there without any
+    /// other flag.
+    #[test]
+    fn clip_precision_keeps_every_flag() {
+        use super::ClipPrecision as Flags;
+
+        let mut data = build_font(b"Arial");
+
+        for (value, expected) in [
+            (0x00, &[Flags::CLIP_DEFAULT_PRECIS][..]),
+            (0x01, &[Flags::CLIP_CHARACTER_PRECIS]),
+            (0x02, &[Flags::CLIP_STROKE_PRECIS]),
+            (0x10, &[Flags::CLIP_LH_ANGLES]),
+            (0x20, &[Flags::CLIP_TT_ALWAYS]),
+            (0x40, &[Flags::CLIP_DFA_DISABLE]),
+            (0x80, &[Flags::CLIP_EMBEDDED]),
+            (0x12, &[Flags::CLIP_STROKE_PRECIS, Flags::CLIP_LH_ANGLES]),
+            (0x90, &[Flags::CLIP_LH_ANGLES, Flags::CLIP_EMBEDDED]),
+            (0xF3, &[
+                Flags::CLIP_CHARACTER_PRECIS,
+                Flags::CLIP_STROKE_PRECIS,
+                Flags::CLIP_LH_ANGLES,
+                Flags::CLIP_TT_ALWAYS,
+                Flags::CLIP_DFA_DISABLE,
+                Flags::CLIP_EMBEDDED,
+            ]),
+            (0x04, &[Flags::CLIP_DEFAULT_PRECIS]),
+            (0x08, &[Flags::CLIP_DEFAULT_PRECIS]),
+            (0x1C, &[Flags::CLIP_LH_ANGLES]),
+        ] {
+            data[15] = value;
+            let (font, consumed) = Font::parse(&mut &data[..]).unwrap();
+
+            assert!(
+                font.clip_precision.iter().eq(expected),
+                "{value:#04X}: {:?}",
+                font.clip_precision,
+            );
+            assert_eq!(consumed, data.len(), "{value:#04X}");
+        }
+    }
+
+    /// Only the facename can be shorter than its field.
+    #[test]
+    fn parse_requires_the_fields_before_the_facename() {
+        let data = build_font(b"Arial");
+
+        for len in 0..18 {
+            let err = Font::parse(&mut &data[..len]).unwrap_err();
+
+            assert!(
+                matches!(
+                    err,
+                    crate::parser::ParseError::FailedReadBuffer { .. }
+                ),
+                "{len} bytes: {err:?}",
+            );
+        }
+
+        let (font, consumed) = Font::parse(&mut &data[..18]).unwrap();
+
+        assert_eq!(font.facename, "");
+        assert_eq!(consumed, 18);
     }
 
     #[test]

@@ -1889,9 +1889,13 @@ fn texts_move_the_current_position() {
 fn text_out_is_aligned() {
     const OPAQUE: i16 = 2;
 
-    for (mode, anchor, background_x) in
-        [(0x0000, "start", 60), (0x0002, "end", 30), (0x0006, "middle", 45)]
-    {
+    for (mode, anchor, background_x) in [
+        (0x0000, "start", 60),
+        (0x0002, "end", 30),
+        (0x0006, "middle", 45),
+        // TA_RTLREADING | TA_CENTER
+        (0x0106, "middle", 45),
+    ] {
         let data = super::wmf(1, &[
             create_font(&FONT),
             select(0),
