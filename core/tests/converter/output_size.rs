@@ -4,6 +4,7 @@ const META_BITBLT: u16 = 0x0922;
 const META_CREATEPATTERNBRUSH: u16 = 0x01F9;
 const META_EXTTEXTOUT: u16 = 0x0A32;
 const META_FILLREGION: u16 = 0x0228;
+const META_FRAMEREGION: u16 = 0x0429;
 const META_PAINTREGION: u16 = 0x012B;
 const META_SCALEWINDOWEXT: u16 = 0x0410;
 const META_SETDIBTODEV: u16 = 0x0D33;
@@ -17,6 +18,20 @@ fn create_region_of_empty_scans(scans: i16) -> Vec<u8> {
     params.extend([0; 4]); // BoundingRectangle
     // Count, Top, Bottom, Count2
     params.extend([0; 4].repeat(scans.unsigned_abs().into()));
+
+    super::record(super::META_CREATEREGION, &params)
+}
+
+/// A region of `lines` scanlines with a gap between every two of them.
+fn create_region_with_gaps(lines: i16) -> Vec<u8> {
+    let count = lines * 2;
+    // nextInChain, ObjectType, ObjectCount, RegionSize
+    let mut params = vec![0, 6, 0, 0, 0];
+    params.extend([1, lines]); // ScanCount, maxScan
+    params.extend([0; 4]); // BoundingRectangle
+    params.extend([count, 0, 1]); // Count, Top, Bottom
+    params.extend(0..count);
+    params.push(count); // Count2
 
     super::record(super::META_CREATEREGION, &params)
 }
@@ -47,12 +62,14 @@ fn convert(
     (String::from_utf8(svg).expect("SVG is not UTF-8"), heap)
 }
 
-/// However often a region is painted, its outline is written once.
+/// However often a region is painted or framed, its outline and its frame are
+/// written once.
 #[test]
-fn region_outline_is_defined_once() {
+fn region_paths_are_defined_once() {
     struct TestCase {
         desc: &'static str,
         record: Vec<u8>,
+        expected_paths: usize,
     }
 
     const REPETITIONS: usize = 20;
@@ -63,10 +80,17 @@ fn region_outline_is_defined_once() {
         TestCase {
             desc: "PAINTREGION",
             record: super::record(META_PAINTREGION, &[1]),
+            expected_paths: 1,
         },
         TestCase {
             desc: "FILLREGION",
             record: super::record(META_FILLREGION, &[1, 0]),
+            expected_paths: 1,
+        },
+        TestCase {
+            desc: "FRAMEREGION",
+            record: super::record(META_FRAMEREGION, &[1, 0, 2, 3]),
+            expected_paths: 2,
         },
     ];
 
@@ -81,8 +105,8 @@ fn region_outline_is_defined_once() {
 
         assert_eq!(
             svg.matches("<path").count(),
-            1,
-            "case {i}: {}: number of outlines",
+            case.expected_paths,
+            "case {i}: {}: number of outlines and frames",
             case.desc,
         );
         assert_eq!(
@@ -104,62 +128,100 @@ fn region_outline_is_defined_once() {
 }
 
 /// An outline holds converted coordinates, so it is only valid for the same
-/// region and the same mapping.
+/// region and the same mapping. A frame also belongs to its size.
 #[test]
-fn region_outline_is_not_reused_for_other_coordinates() {
+fn region_paths_are_not_reused_for_other_coordinates_or_sizes() {
     struct TestCase {
         desc: &'static str,
         records: Vec<Vec<u8>>,
-        expected_outlines: usize,
+        expected_paths: usize,
     }
 
     let paint = || super::record(META_PAINTREGION, &[0]);
+    let setup =
+        || [create_region_with_gaps(1), create_brush(super::RED)].concat();
+    // Region, Brush, Height, Width
+    let frame =
+        |height, width| super::record(META_FRAMEREGION, &[0, 1, height, width]);
     let move_origin = |x: i16| super::record(META_SETWINDOWORG, &[0, x]);
 
     let cases = [
         TestCase {
             desc: "Same mapping",
             records: vec![create_region(1), paint(), move_origin(0), paint()],
-            expected_outlines: 1,
+            expected_paths: 1,
         },
         TestCase {
             desc: "Different origin",
             records: vec![create_region(1), paint(), move_origin(-7), paint()],
-            expected_outlines: 2,
+            expected_paths: 2,
         },
         TestCase {
             desc: "Another region in the same slot",
             records: (1..=10)
                 .flat_map(|lines| [create_region(lines), paint(), delete(0)])
                 .collect(),
-            expected_outlines: 10,
+            expected_paths: 10,
+        },
+        TestCase {
+            desc: "Same frame",
+            records: vec![
+                setup(),
+                frame(2, 3),
+                move_origin(0),
+                frame(2, 3),
+                frame(-2, -3),
+                paint(),
+            ],
+            expected_paths: 2,
+        },
+        TestCase {
+            desc: "Frames of different sizes",
+            records: vec![setup(), frame(2, 3), frame(3, 2), frame(2, 2)],
+            expected_paths: 4,
+        },
+        TestCase {
+            desc: "Frames with different origins",
+            records: vec![setup(), frame(2, 3), move_origin(-7), frame(2, 3)],
+            expected_paths: 4,
+        },
+        TestCase {
+            desc: "Frame of another region in the same slot",
+            records: (1..=10)
+                .flat_map(|lines| {
+                    [
+                        create_region_with_gaps(lines),
+                        create_brush(super::RED),
+                        frame(2, 3),
+                        delete(0),
+                        delete(1),
+                    ]
+                })
+                .collect(),
+            expected_paths: 20,
         },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let (svg, _) = convert(1, &case.records);
-        let outlines: std::collections::BTreeSet<_> = svg
+        let (svg, _) = convert(2, &case.records);
+        let paths: std::collections::BTreeSet<_> = svg
             .split("<path")
             .skip(1)
             .map(|path| {
-                let (_, rest) = path.split_once(" d=\"").expect("no outline");
+                let (_, rest) = path.split_once(" d=\"").expect("no data");
                 rest.split('"').next().unwrap()
             })
             .collect();
 
-        assert_eq!(
-            outlines.len(),
-            case.expected_outlines,
-            "case {i}: {}",
-            case.desc,
-        );
+        assert_eq!(paths.len(), case.expected_paths, "case {i}: {}", case.desc);
     }
 }
 
 /// Records of a few bytes can demand the outline of a large region for yet
-/// another mapping, so that is not done without a limit.
+/// another mapping, or a frame of yet another size, so that is not done without
+/// a limit.
 #[test]
-fn repeated_region_outlines_are_limited() {
+fn repeated_region_paths_are_limited() {
     struct TestCase {
         desc: &'static str,
         records: Vec<Vec<u8>>,
@@ -170,10 +232,18 @@ fn repeated_region_outlines_are_limited() {
 
     let paint = || super::record(META_PAINTREGION, &[0]);
     let move_origin = |x: i16| super::record(META_SETWINDOWORG, &[0, x]);
-    let alternate_origin = |repetitions: usize| {
-        let step = vec![move_origin(0), paint(), move_origin(1), paint()];
-        [vec![create_region(5000)], vec![step; repetitions / 2].concat()]
-            .concat()
+    let alternate_origin = |draw: Vec<u8>, repetitions: usize| {
+        let step = vec![move_origin(0), draw.clone(), move_origin(1), draw];
+        let setup = vec![create_region(5000), create_brush(super::RED)];
+        [setup, vec![step; repetitions / 2].concat()].concat()
+    };
+    let frames = |region, heights: &[i16]| {
+        let mut records = vec![region, create_brush(super::RED)];
+        // Region, Brush, Height, Width
+        records.extend(heights.iter().map(|height| {
+            super::record(META_FRAMEREGION, &[0, 1, *height, 1])
+        }));
+        records
     };
     // A scale that is not a number never equals itself.
     let lose_scale = || {
@@ -191,12 +261,28 @@ fn repeated_region_outlines_are_limited() {
         },
         TestCase {
             desc: "A few mappings",
-            records: alternate_origin(10),
+            records: alternate_origin(paint(), 10),
             converts: true,
         },
         TestCase {
             desc: "Many mappings",
-            records: alternate_origin(REPETITIONS),
+            records: alternate_origin(paint(), REPETITIONS),
+            converts: false,
+        },
+        TestCase {
+            desc: "Many mappings and a brush from the object table",
+            records: alternate_origin(
+                super::record(META_FILLREGION, &[0, 1]),
+                REPETITIONS,
+            ),
+            converts: false,
+        },
+        TestCase {
+            desc: "Many mappings and a frame",
+            records: alternate_origin(
+                super::record(META_FRAMEREGION, &[0, 1, 1, 1]),
+                REPETITIONS,
+            ),
             converts: false,
         },
         TestCase {
@@ -209,10 +295,51 @@ fn repeated_region_outlines_are_limited() {
             .concat(),
             converts: false,
         },
+        TestCase {
+            desc: "Frames of one size",
+            records: frames(create_region(5000), &[1; REPETITIONS]),
+            converts: true,
+        },
+        TestCase {
+            desc: "Frames of a few sizes",
+            records: frames(create_region(5000), &[1, 2, 3, 4]),
+            converts: true,
+        },
+        TestCase {
+            desc: "Frames of two sizes in turn",
+            records: frames(
+                create_region(5000),
+                &[1, 2].repeat(REPETITIONS / 2),
+            ),
+            converts: true,
+        },
+        TestCase {
+            desc: "First frames of many painted regions",
+            records: [vec![create_brush(super::RED)], vec![
+                [
+                    create_region_of_empty_scans(5000),
+                    super::record(META_PAINTREGION, &[1]),
+                    super::record(META_FRAMEREGION, &[1, 0, 1, 1]),
+                    delete(1),
+                ]
+                .concat();
+                REPETITIONS / 2
+            ]]
+            .concat(),
+            converts: true,
+        },
+        TestCase {
+            desc: "Frames of many sizes and scans without scanlines",
+            records: frames(
+                create_region_of_empty_scans(5000),
+                &(1..).take(REPETITIONS).collect::<Vec<_>>(),
+            ),
+            converts: false,
+        },
     ];
 
     for (i, case) in cases.iter().enumerate() {
-        let data = super::wmf(1, &case.records);
+        let data = super::wmf(2, &case.records);
         let result = wmf_core::converter::convert_to_svg(data.as_slice());
 
         match result {

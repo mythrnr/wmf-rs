@@ -4,6 +4,7 @@ use crate::{
         svg::{
             device_context::Window,
             node::{Data, Node},
+            region::FrameSize,
             util::{css_color_from_color_ref, url_string},
         },
     },
@@ -24,13 +25,16 @@ pub struct Document {
     /// device context. The weak reference keeps the address from being used
     /// again for another brush, without keeping the bitmap.
     fills: BTreeMap<(usize, Option<BitmapColors>), (Weak<Brush>, String)>,
+    /// The frames of the regions, by the reference to their outline and by
+    /// their size.
+    frames: BTreeMap<String, BTreeMap<FrameSize, String>>,
     log_limit: crate::converter::log_limit::LogLimit,
     max_bytes: usize,
     max_repeated_scans: usize,
     /// The outlines of the regions, by address like `fills`. An outline has
     /// converted coordinates, so it belongs to the mapping it was made with.
     outlines: BTreeMap<usize, (Weak<crate::parser::Region>, Window, String)>,
-    /// The scans and scanlines of all outlines that were made anew.
+    /// The scans and scanlines of all outlines and frames that were made anew.
     repeated_scans: usize,
 }
 
@@ -41,6 +45,7 @@ impl Default for Document {
             definition_count: 0,
             elements: String::new(),
             fills: BTreeMap::new(),
+            frames: BTreeMap::new(),
             log_limit: crate::converter::log_limit::LogLimit::default(),
             max_bytes: Self::MAX_BYTES,
             max_repeated_scans: Self::MAX_REPEATED_SCANS,
@@ -50,13 +55,22 @@ impl Default for Document {
     }
 }
 
+#[cfg(test)]
+impl Document {
+    /// Returns a document that is limited to `max_bytes`.
+    pub fn with_max_bytes(max_bytes: usize) -> Self {
+        Self { max_bytes, ..Self::default() }
+    }
+}
+
 impl Document {
     /// Records of a few bytes can repeat large output, so without a limit a
     /// small file could use up all memory.
     const MAX_BYTES: usize = 256 * 1024 * 1024;
     /// The size of the document does not bound the work for outlines, because
     /// a scan without scanlines writes nothing. A scanline writes up to 66
-    /// bytes, so this allows up to 66 MB of repeated outlines.
+    /// bytes, so this allows up to 66 MB of repeated outlines. Frames write
+    /// more, but the size of the document bounds what they write.
     const MAX_REPEATED_SCANS: usize = 1_000_000;
 
     fn append(markup: &mut String, node: &Node) {
@@ -87,8 +101,25 @@ impl Document {
         })
     }
 
-    /// Fails if outlines have been made anew for too many scans, counting the
-    /// one of `region` that is about to be made.
+    /// Fails if outlines and frames have been made anew for too many scans,
+    /// counting the frame of `region` that is about to be made.
+    ///
+    /// The first frame of an outline is free: there are not more of them than
+    /// of the outlines, which are limited themselves.
+    pub fn count_frame(
+        &mut self,
+        region: &crate::parser::Region,
+        outline_reference: &str,
+    ) -> Result<(), PlayError> {
+        if !self.frames.contains_key(outline_reference) {
+            return Ok(());
+        }
+
+        self.count_repeated_scans(region)
+    }
+
+    /// Fails if outlines and frames have been made anew for too many scans,
+    /// counting the outline of `region` that is about to be made.
     ///
     /// The first outline of a region is free: its size is bounded by the bytes
     /// that the region takes in the file.
@@ -100,6 +131,13 @@ impl Document {
             return Ok(());
         }
 
+        self.count_repeated_scans(region)
+    }
+
+    fn count_repeated_scans(
+        &mut self,
+        region: &crate::parser::Region,
+    ) -> Result<(), PlayError> {
         let scans: usize =
             region.a_scans.iter().map(|scan| 1 + scan.scan_lines.len()).sum();
         self.repeated_scans = self.repeated_scans.saturating_add(scans);
@@ -110,7 +148,8 @@ impl Document {
 
         Err(PlayError::FailedGenerate {
             cause: format!(
-                "the outlines of regions were repeated for more than {} scans",
+                "the outlines of regions and their frames were repeated for \
+                 more than {} scans",
                 self.max_repeated_scans
             ),
         })
@@ -121,6 +160,30 @@ impl Document {
     pub fn define(&mut self, node: &Node) {
         Self::append(&mut self.definitions, node);
         self.definition_count += 1;
+    }
+
+    /// Defines the frame of the region with the outline that
+    /// `outline_reference` refers to, and returns a reference to it. `strips`
+    /// covers the frame, and also places outside of the outline.
+    pub fn define_frame(
+        &mut self,
+        outline_reference: String,
+        size: FrameSize,
+        strips: Data,
+    ) -> String {
+        let shape =
+            Node::new("use").set_string("href", outline_reference.clone());
+        let id = self
+            .define_with_id("clip_region", Node::new("clipPath").add(shape));
+        let path = Node::new("path")
+            .set_string("clip-path", url_string(&id))
+            .set_string("d", String::from(strips));
+        let reference = format!("#{}", self.define_with_id("frame", path));
+        self.frames
+            .entry(outline_reference)
+            .or_default()
+            .insert(size, reference.clone());
+        reference
     }
 
     /// Defines the outline of `region` for `mapping` and returns a reference
@@ -201,6 +264,16 @@ impl Document {
         self.fills.insert(key, (Arc::downgrade(brush), fill.clone()));
 
         fill
+    }
+
+    /// Returns the reference to the frame of the region with the outline that
+    /// `outline_reference` refers to if it was defined for `size`.
+    pub fn frame(
+        &self,
+        outline_reference: &str,
+        size: FrameSize,
+    ) -> Option<String> {
+        self.frames.get(outline_reference)?.get(&size).cloned()
     }
 
     /// Returns the reference to the outline of `region` if it was defined for
@@ -396,13 +469,15 @@ mod tests {
     }
 
     #[test]
-    fn repeated_outlines_are_limited() {
+    fn repeated_outlines_and_frames_are_limited() {
         struct TestCase {
             desc: &'static str,
             /// The scans of each region.
             regions: Vec<Vec<usize>>,
             /// How often the outline of each region is made.
             outlines: usize,
+            /// How many frames of the last outline of each region are made.
+            frames: u16,
             fits: bool,
         }
 
@@ -413,42 +488,70 @@ mod tests {
                 desc: "First outline of a large region",
                 regions: vec![vec![100]],
                 outlines: 1,
+                frames: 0,
                 fits: true,
             },
             TestCase {
                 desc: "First outlines of many regions",
                 regions: vec![vec![4]; 100],
                 outlines: 1,
+                frames: 0,
                 fits: true,
             },
             TestCase {
                 desc: "Exactly at the limit",
                 regions: vec![vec![4]],
                 outlines: 3,
+                frames: 0,
                 fits: true,
             },
             TestCase {
                 desc: "Too many scanlines",
                 regions: vec![vec![10]],
                 outlines: 2,
+                frames: 0,
                 fits: false,
             },
             TestCase {
                 desc: "Too many scans without scanlines",
                 regions: vec![vec![0; 11]],
                 outlines: 2,
+                frames: 0,
                 fits: false,
             },
             TestCase {
                 desc: "Too many scans in several regions together",
                 regions: vec![vec![4]; 3],
                 outlines: 2,
+                frames: 0,
+                fits: false,
+            },
+            TestCase {
+                desc: "First outlines and frames of large regions",
+                regions: vec![vec![100]; 2],
+                outlines: 1,
+                frames: 1,
+                fits: true,
+            },
+            TestCase {
+                desc: "Outlines and frames exactly at the limit",
+                regions: vec![vec![4]],
+                outlines: 2,
+                frames: 2,
+                fits: true,
+            },
+            TestCase {
+                desc: "Too many frames",
+                regions: vec![vec![4]],
+                outlines: 1,
+                frames: 4,
                 fits: false,
             },
             TestCase {
                 desc: "Region without scans",
                 regions: vec![vec![]],
                 outlines: 100,
+                frames: 100,
                 fits: true,
             },
         ];
@@ -462,10 +565,25 @@ mod tests {
                 case.regions.iter().map(|scans| region(scans)).collect();
             let mut result = Ok(());
 
-            for _ in 0..case.outlines {
-                for region in &regions {
+            for region in &regions {
+                let mut outline = String::new();
+
+                for _ in 0..case.outlines {
                     result = result.and(document.count_outline(region));
-                    document.define_outline(region, Window::new(), Data::new());
+                    outline = document.define_outline(
+                        region,
+                        Window::new(),
+                        Data::new(),
+                    );
+                }
+
+                for height in 0..case.frames {
+                    result = result.and(document.count_frame(region, &outline));
+                    document.define_frame(
+                        outline.clone(),
+                        FrameSize { height, width: 0 },
+                        Data::new(),
+                    );
                 }
             }
 
@@ -546,8 +664,7 @@ mod tests {
         ];
 
         for (i, case) in cases.iter().enumerate() {
-            let mut document =
-                Document { max_bytes: MAX_BYTES, ..Document::default() };
+            let mut document = Document::with_max_bytes(MAX_BYTES);
             let node = Node::new("a");
             let mut last_push = Ok(());
 

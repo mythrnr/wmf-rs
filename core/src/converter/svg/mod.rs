@@ -3,6 +3,7 @@ mod document;
 mod ellipse;
 mod node;
 mod placement;
+mod region;
 mod ternary_raster_operator;
 mod util;
 
@@ -80,6 +81,28 @@ impl SVGPlayer {
         points.get(index).ok_or_else(|| PlayError::InvalidRecord {
             cause: format!("aPoints[{index}] is not defined"),
         })
+    }
+
+    /// Adds the rectangle to `data` that reaches `width` and `height` beyond
+    /// `edge` on all sides.
+    fn add_frame_strip(
+        data: Data,
+        edge: &Rect,
+        width: f32,
+        height: f32,
+    ) -> Data {
+        let left = f32::from(edge.left) - width;
+        let top = f32::from(edge.top) - height;
+        let right = f32::from(edge.right) + width;
+        let bottom = f32::from(edge.bottom) + height;
+        let [left, top, right, bottom] =
+            [left, top, right, bottom].map(round_to_hundredths);
+
+        data.move_to(format_args!("{left} {top}"))
+            .line_to(format_args!("{right} {top}"))
+            .line_to(format_args!("{right} {bottom}"))
+            .line_to(format_args!("{left} {bottom}"))
+            .close()
     }
 
     /// Adds the outline of a rectangle to `data`.
@@ -220,15 +243,6 @@ impl SVGPlayer {
         let p2 = self.convert_point(rect.right, rect.bottom);
 
         Self::normalized_rect(&p1, &p2)
-    }
-
-    /// Like `convert_point`, but for coordinates that can be too large for an
-    /// i16.
-    fn convert_unsigned_point(&mut self, x: u16, y: u16) -> PointS {
-        self.convert_point(
-            i16::try_from(x).unwrap_or(i16::MAX),
-            i16::try_from(y).unwrap_or(i16::MAX),
-        )
     }
 
     /// Returns the part of `dib` that begins at (`x`, `y`). The origin of a
@@ -422,19 +436,39 @@ impl SVGPlayer {
         self.document.push(&element)
     }
 
-    fn push_region(
+    /// Draws the region or the frame whose definition `reference` refers to.
+    fn push_use(
         &mut self,
         record_number: usize,
-        region: &Arc<Region>,
+        reference: String,
         fill: String,
     ) -> Result<(), PlayError> {
-        let outline = self.region_outline(region)?;
         let element = Node::new("use")
-            .set_string("href", outline)
+            .set_string("href", reference)
             .set_string("fill", fill)
             .set_string("stroke", "none");
 
         self.push_element(record_number, element)
+    }
+
+    /// Returns a reference to the frame of `region`, which is defined unless
+    /// the current outline of `region` already has one with this `size`.
+    ///
+    /// MS-WMF does not say on which side of the edges the frame is. Wine and
+    /// ReactOS draw it inside of the region.
+    fn region_frame(
+        &mut self,
+        region: &Arc<Region>,
+        size: crate::converter::svg::region::FrameSize,
+    ) -> Result<String, PlayError> {
+        let outline_reference = self.region_outline(region)?;
+        if let Some(reference) = self.document.frame(&outline_reference, size) {
+            return Ok(reference);
+        }
+
+        self.document.count_frame(region, &outline_reference)?;
+        let strips = self.region_to_frame_strips(region, size)?;
+        Ok(self.document.define_frame(outline_reference, size, strips))
     }
 
     /// Returns a reference to the outline of `region`, which is defined
@@ -453,29 +487,49 @@ impl SVGPlayer {
         Ok(self.document.define_outline(region, mapping, outline))
     }
 
+    /// Returns an SVG path that covers the frame of `region`, and as much on
+    /// the other side of its edges.
+    fn region_to_frame_strips(
+        &self,
+        region: &Region,
+        size: crate::converter::svg::region::FrameSize,
+    ) -> Result<Data, PlayError> {
+        let (scale_x, scale_y) = self.context_current.scale();
+        let width = f32::from(size.width) * scale_x;
+        let height = f32::from(size.height) * scale_y;
+        let mut data = Data::new();
+
+        let bands = crate::converter::svg::region::Bands::from(region);
+
+        for edge in bands.edges() {
+            // The outline, which clips the strips, has extended the window.
+            let edge = self.context_current.rect_to_absolute_rect(&edge);
+
+            data = Self::add_frame_strip(data, &edge, width, height);
+
+            // A single region can already exceed the limit.
+            self.document.check_size_with(data.len())?;
+        }
+
+        Ok(data)
+    }
+
     /// Build an SVG path from a Region's scanlines.
     fn region_to_path(&mut self, region: &Region) -> Result<Data, PlayError> {
         let mut data = Data::new();
 
-        for scan in &region.a_scans {
-            for scan_line in &scan.scan_lines {
-                let tl = self.convert_unsigned_point(scan_line.left, scan.top);
-                let br =
-                    self.convert_unsigned_point(scan_line.right, scan.bottom);
+        for scan in crate::converter::svg::region::SignedScan::all_of(region) {
+            let [top, bottom] = scan.heights;
+
+            for [left, right] in scan.lines {
+                let tl = self.convert_point(left, top);
+                let br = self.convert_point(right, bottom);
 
                 data = Self::add_rect_outline(data, &tl, &br);
             }
 
             // A single region can already exceed the limit.
             self.document.check_size_with(data.len())?;
-        }
-
-        if region.a_scans.is_empty() {
-            let r = &region.bounding_rectangle;
-            let tl = self.convert_point(r.left, r.top);
-            let br = self.convert_point(r.right, r.bottom);
-
-            data = Self::add_rect_outline(data, &tl, &br);
         }
 
         Ok(data)
@@ -1352,8 +1406,9 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let region = self.get_region_from_object_table(record.region)?;
         let fill = self.resolve_fill_from_object_table(record.brush)?;
+        let reference = self.region_outline(&region)?;
 
-        self.push_region(record_number, &region, fill)?;
+        self.push_use(record_number, reference, fill)?;
 
         Ok(self)
     }
@@ -1389,24 +1444,26 @@ impl crate::converter::Player for SVGPlayer {
         record: crate::parser::META_FRAMEREGION,
     ) -> Result<Self, PlayError> {
         let region = self.get_region_from_object_table(record.region)?;
+        let size = crate::converter::svg::region::FrameSize {
+            height: record.height.unsigned_abs(),
+            width: record.width.unsigned_abs(),
+        };
+
+        if size.width == 0 && size.height == 0 {
+            if self.log_limit.allow() {
+                info!(
+                    "META_FRAMEREGION is skipped because width and height are \
+                     zero.",
+                );
+            }
+
+            return Ok(self);
+        }
+
         let fill = self.resolve_fill_from_object_table(record.brush)?;
-        let (x, y, width, height) =
-            self.convert_rect(&region.bounding_rectangle);
+        let reference = self.region_frame(&region, size)?;
 
-        let (scale_x, scale_y) = self.context_current.scale();
-        let frame_width = (f32::from(record.width).abs() * scale_x)
-            .max(f32::from(record.height).abs() * scale_y);
-
-        let rect = Node::new("rect")
-            .set("x", x)
-            .set("y", y)
-            .set("width", width)
-            .set("height", height)
-            .set_string("fill", crate::converter::svg::document::Fill::NONE)
-            .set_string("stroke", fill)
-            .set("stroke-width", round_to_hundredths(frame_width));
-
-        self.push_element(record_number, rect)?;
+        self.push_use(record_number, reference, fill)?;
 
         Ok(self)
     }
@@ -1623,8 +1680,9 @@ impl crate::converter::Player for SVGPlayer {
     ) -> Result<Self, PlayError> {
         let region = self.get_region_from_object_table(record.region)?;
         let fill = self.resolve_fill();
+        let reference = self.region_outline(&region)?;
 
-        self.push_region(record_number, &region, fill)?;
+        self.push_use(record_number, reference, fill)?;
 
         Ok(self)
     }
@@ -2703,5 +2761,92 @@ impl crate::converter::Player for SVGPlayer {
         self.push_text(record_number, text, width, &point, None, None)?;
 
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        converter::svg::{document::Document, region::FrameSize},
+        parser::{Scan, ScanLine},
+    };
+
+    /// The strips of a frame only become a part of the document when all of
+    /// them are there, so they are limited on their own, before the document
+    /// is.
+    #[test]
+    fn regions_are_limited() {
+        use crate::converter::Player;
+
+        let region = Arc::new(Region {
+            next_in_chain: 0,
+            object_type: 6,
+            object_count: 0,
+            size: 0,
+            scan_count: 1,
+            max_scan: 1,
+            bounding_rectangle: Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            a_scans: vec![Scan {
+                count: 2,
+                top: 0,
+                bottom: 10,
+                scan_lines: vec![ScanLine { left: 0, right: 10 }],
+                count2: 2,
+            }],
+        });
+        let fill = crate::parser::META_FILLREGION {
+            record_size: crate::parser::RecordSize::from_raw(5),
+            record_function: 0x0228,
+            region: 0,
+            brush: 1,
+        };
+        let frame = crate::parser::META_FRAMEREGION {
+            record_size: crate::parser::RecordSize::from_raw(7),
+            record_function: 0x0429,
+            region: 0,
+            brush: 1,
+            height: 1,
+            width: 1,
+        };
+        let paint = crate::parser::META_PAINTREGION {
+            record_size: crate::parser::RecordSize::from_raw(4),
+            record_function: 0x012B,
+            region: 0,
+        };
+
+        for (max_bytes, shape_fits, strips_fit, frame_fits) in [
+            (1000, true, true, true),
+            (300, true, true, false),
+            (100, false, false, false),
+        ] {
+            let player = || {
+                let mut object_table = GraphicsObjects::new(2);
+                object_table.push(GraphicsObject::Region(region.clone()));
+                object_table.push(GraphicsObject::Brush(Arc::new(
+                    crate::parser::Brush::Null,
+                )));
+
+                SVGPlayer {
+                    document: Document::with_max_bytes(max_bytes),
+                    object_table,
+                    ..SVGPlayer::new()
+                }
+            };
+            let filled = player().fill_region(1, fill.clone());
+            let painted = player().paint_region(1, paint.clone());
+            let strips = player()
+                .region_frame(&region, FrameSize { height: 1, width: 1 });
+            let framed = player().frame_region(1, frame.clone());
+
+            for (desc, actual, expected) in [
+                ("fill", filled.is_ok(), shape_fits),
+                ("paint", painted.is_ok(), shape_fits),
+                ("strips", strips.is_ok(), strips_fit),
+                ("frame", framed.is_ok(), frame_fits),
+            ] {
+                assert_eq!(actual, expected, "{desc}, limit {max_bytes}");
+            }
+        }
     }
 }

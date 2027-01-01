@@ -671,6 +671,10 @@ fn brushes() {
 fn regions() {
     use RecordType::META_SELECTCLIPREGION;
 
+    // From (-50, -40) to (50, 40)
+    const AROUND_ORIGIN: &[(u16, u16, &[[u16; 2]])] =
+        &[(65496, 0, &[[65486, 0], [0, 50]]), (0, 40, &[[65486, 50]])];
+
     let case = |desc, record, expected| TestCase {
         desc,
         // Slots: region with scans, region without scans, brush, font
@@ -693,7 +697,7 @@ fn regions() {
             "Paint",
             record(RecordType::META_PAINTREGION, &[0]),
             Ok(
-                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+                r##"<svg viewBox="-25536 0 25566 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M -25536 10 L -15536 10 L -15536 40 L -25536 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
             ),
         ),
         case(
@@ -723,7 +727,18 @@ fn regions() {
             "Fill",
             record(RecordType::META_FILLREGION, &[0, 2]),
             Ok(
-                r##"<svg viewBox="0 0 32767 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M 32767 10 L 32767 10 L 32767 40 L 32767 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+                r##"<svg viewBox="-25536 0 25566 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M -25536 10 L -15536 10 L -15536 40 L -25536 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Fill around the origin",
+            [
+                create_region(AROUND_ORIGIN),
+                record(RecordType::META_FILLREGION, &[4, 2]),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="-50 -40 100 80" xmlns="http://www.w3.org/2000/svg"><defs><path d="M -50 -40 L 0 -40 L 0 0 L -50 0 Z M 0 -40 L 50 -40 L 50 0 L 0 0 Z M -50 0 L 50 0 L 50 40 L -50 40 Z" id="region0"></path></defs><use fill="#123456" href="#region0" id="elem7" stroke="none"></use></svg>"##,
             ),
         ),
         case(
@@ -736,8 +751,61 @@ fn regions() {
             "Frame",
             record(RecordType::META_FRAMEREGION, &[0, 2, 3, 4]),
             Ok(
-                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><rect fill="none" height="38" id="elem6" stroke="#123456" stroke-width="4" width="29" x="1" y="2"></rect></svg>"##,
+                r##"<svg viewBox="-25536 0 25566 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 5 2 L 5 10 L 1 10 Z M 7 2 L 9 2 L 9 10 L 7 10 Z M 3 10 L 30 10 L 30 40 L 3 40 Z M -25536 10 L -15536 10 L -15536 40 L -25536 40 Z" id="region0"></path><clipPath id="clip_region1"><use href="#region0"></use></clipPath><path clip-path="url(#clip_region1)" d="M -3 -1 L 5 -1 L 5 13 L -3 13 Z M 1 -1 L 9 -1 L 9 13 L 1 13 Z M 3 -1 L 11 -1 L 11 13 L 3 13 Z M 5 -1 L 13 -1 L 13 13 L 5 13 Z M -3 -1 L 9 -1 L 9 5 L -3 5 Z M 3 -1 L 13 -1 L 13 5 L 3 5 Z M -3 7 L 7 7 L 7 13 L -3 13 Z M -25540 7 L -25532 7 L -25532 43 L -25540 43 Z M -15540 7 L -15532 7 L -15532 43 L -15540 43 Z M -1 7 L 7 7 L 7 43 L -1 43 Z M 26 7 L 34 7 L 34 43 L 26 43 Z M -25540 7 L -15532 7 L -15532 13 L -25540 13 Z M 1 7 L 11 7 L 11 13 L 1 13 Z M 5 7 L 34 7 L 34 13 L 5 13 Z M -25540 37 L -15532 37 L -15532 43 L -25540 43 Z M -1 37 L 34 37 L 34 43 L -1 43 Z" id="frame2"></path></defs><use fill="#123456" href="#frame2" id="elem6" stroke="none"></use></svg>"##,
             ),
+        ),
+        case(
+            "Frame without scans",
+            record(RecordType::META_FRAMEREGION, &[1, 2, 3, 4]),
+            Ok(
+                r##"<svg viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg"><defs><path d="M 1 2 L 30 2 L 30 40 L 1 40 Z" id="region0"></path><clipPath id="clip_region1"><use href="#region0"></use></clipPath><path clip-path="url(#clip_region1)" d="M -3 -1 L 5 -1 L 5 43 L -3 43 Z M 26 -1 L 34 -1 L 34 43 L 26 43 Z M -3 -1 L 34 -1 L 34 5 L -3 5 Z M -3 37 L 34 37 L 34 43 L -3 43 Z" id="frame2"></path></defs><use fill="#123456" href="#frame2" id="elem6" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Frame around the origin",
+            [
+                create_region(AROUND_ORIGIN),
+                record(RecordType::META_FRAMEREGION, &[4, 2, 3, 4]),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="-50 -40 100 80" xmlns="http://www.w3.org/2000/svg"><defs><path d="M -50 -40 L 0 -40 L 0 0 L -50 0 Z M 0 -40 L 50 -40 L 50 0 L 0 0 Z M -50 0 L 50 0 L 50 40 L -50 40 Z" id="region0"></path><clipPath id="clip_region1"><use href="#region0"></use></clipPath><path clip-path="url(#clip_region1)" d="M -54 -43 L -46 -43 L -46 3 L -54 3 Z M 46 -43 L 54 -43 L 54 3 L 46 3 Z M -54 -43 L 54 -43 L 54 -37 L -54 -37 Z M -54 -3 L -46 -3 L -46 43 L -54 43 Z M 46 -3 L 54 -3 L 54 43 L 46 43 Z M -54 37 L 54 37 L 54 43 L -54 43 Z" id="frame2"></path></defs><use fill="#123456" href="#frame2" id="elem7" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Frame without a size",
+            record(RecordType::META_FRAMEREGION, &[1, 2, 0, 0]),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Frame without a size, with a font",
+            record(RecordType::META_FRAMEREGION, &[1, 3, 0, 0]),
+            Ok(
+                r#"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>"#,
+            ),
+        ),
+        case(
+            "Frame a brush without a size",
+            record(RecordType::META_FRAMEREGION, &[2, 2, 0, 0]),
+            Err("play error: invalid record: object at index 2 is not a Region"),
+        ),
+        case(
+            "Frame without scanlines",
+            [
+                create_region(&[(2, 10, &[])]),
+                record(RecordType::META_FRAMEREGION, &[4, 2, 3, 4]),
+            ]
+            .concat(),
+            Ok(
+                r##"<svg viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"><defs><path d="" id="region0"></path><clipPath id="clip_region1"><use href="#region0"></use></clipPath><path clip-path="url(#clip_region1)" d="" id="frame2"></path></defs><use fill="#123456" href="#frame2" id="elem7" stroke="none"></use></svg>"##,
+            ),
+        ),
+        case(
+            "Frame with a font",
+            record(RecordType::META_FRAMEREGION, &[1, 3, 3, 4]),
+            Err("play error: invalid brush: object at index 3 is not a Brush"),
         ),
         case(
             "Select a region",
@@ -2237,7 +2305,7 @@ fn large_rectangles_have_a_positive_size() {
             "FRAMEREGION",
             RecordType::META_FRAMEREGION,
             vec![1, 0, 1, i16::MIN],
-            r#"stroke-width="32768""#,
+            r#"d="M -32767 1 L 32769 1 L 32769 41 L -32767 41 Z"#,
         ),
     ] {
         let data = super::wmf(2, &[
@@ -2617,14 +2685,21 @@ fn pens_are_scaled() {
     }
 }
 
-/// The frame is as wide as the larger side of the brush.
+/// The vertical sides of a frame are as thick as its Width, and the horizontal
+/// ones as its Height.
 #[test]
 fn frames_are_scaled() {
-    for (height, width, expected) in [(2, 3, "9"), (6, 3, "12")] {
+    // The strip along the left or the upper edge
+    for (desc, viewport, [height, width], expected) in [
+        ("Scaled", [200, 900], [2, 3], "M -6 0 L 12 0 L 12 84 L -6 84 Z"),
+        ("Upwards", [-200, 900], [2, 3], "M -6 -84 L 12 -84 L 12 0 L -6 0 Z"),
+        ("Leftwards", [200, -900], [2, 3], "M -99 0 L 6 0 L 6 8 L -99 8 Z"),
+        ("Rounded", [50, 100], [1, 1], "M -0.33 0.5 L 0.33 0.5 L 0.33 20.5"),
+    ] {
         let data = super::wmf(2, &[
             record(RecordType::META_SETMAPMODE, &[8]), // MM_ANISOTROPIC
-            record(RecordType::META_SETWINDOWEXT, &[100, 100]),
-            record(RecordType::META_SETVIEWPORTEXT, &[200, 300]),
+            record(RecordType::META_SETWINDOWEXT, &[100, 300]),
+            record(RecordType::META_SETVIEWPORTEXT, &viewport),
             create_brush(0, 0),
             create_region(&[]),
             record(RecordType::META_FRAMEREGION, &[1, 0, height, width]),
@@ -2632,9 +2707,241 @@ fn frames_are_scaled() {
         let svg = wmf_core::converter::convert_to_svg(data.as_slice())
             .expect("conversion failed");
         let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
-        let part = format!(r#"stroke-width="{expected}""#);
 
-        assert!(svg.contains(&part), "{part}: {svg}");
+        assert!(svg.contains(expected), "{desc}: {expected}: {svg}");
+    }
+}
+
+/// The frame lies inside of the region. In the pictures, `#` is the frame,
+/// and `.` is the rest of the region.
+#[test]
+fn frames_follow_the_shape_of_their_region() {
+    /// Returns the left, upper, right and lower ends of the rectangles in the
+    /// path with an id that begins with `prefix`.
+    fn rectangles(svg: &str, prefix: &str) -> Vec<[i32; 4]> {
+        let (before_id, _) =
+            svg.split_once(&format!(r#"" id="{prefix}"#)).expect("no path");
+        let data = before_id.split(r#" d=""#).last().expect("no data");
+
+        data.split_terminator('Z')
+            .map(|rectangle| {
+                let ends: Vec<i32> = rectangle
+                    .split_whitespace()
+                    .filter_map(|word| word.parse().ok())
+                    .collect();
+                let (x1, y1, x2, y2) = (ends[0], ends[1], ends[4], ends[5]);
+                [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)]
+            })
+            .collect()
+    }
+
+    const L_SHAPE: &[(u16, u16, &[[u16; 2]])] =
+        &[(0, 3, &[[0, 3]]), (3, 6, &[[0, 8]])];
+    const RECTANGLE: &[(u16, u16, &[[u16; 2]])] = &[(0, 5, &[[0, 8]])];
+
+    #[rustfmt::skip]
+    let cases = [
+        ("Rectangle", RECTANGLE, [1, 2], &[
+            "########",
+            "##....##",
+            "##....##",
+            "##....##",
+            "########",
+        ][..]),
+        ("Negative sizes", RECTANGLE, [-1, -2], &[
+            "########",
+            "##....##",
+            "##....##",
+            "##....##",
+            "########",
+        ]),
+        ("Width 0", RECTANGLE, [1, 0], &[
+            "########",
+            "........",
+            "........",
+            "........",
+            "########",
+        ]),
+        ("Height 0", RECTANGLE, [0, 1], &[
+            "#......#",
+            "#......#",
+            "#......#",
+            "#......#",
+            "#......#",
+        ]),
+        ("Larger than the region", RECTANGLE, [i16::MIN, i16::MAX], &[
+            "########",
+            "########",
+            "########",
+            "########",
+            "########",
+        ]),
+        ("Inner corner", L_SHAPE, [1, 1], &[
+            "###     ",
+            "#.#     ",
+            "#.#     ",
+            "#.######",
+            "#......#",
+            "########",
+        ]),
+        ("Thick inner corner", L_SHAPE, [2, 1], &[
+            "###     ",
+            "###     ",
+            "#.#     ",
+            "#.######",
+            "########",
+            "########",
+        ]),
+        (
+            "Hole",
+            &[(0, 2, &[[0, 7]]), (2, 4, &[[0, 3], [4, 7]]), (4, 6, &[[0, 7]])],
+            [1, 1],
+            &[
+                "#######",
+                "#.###.#",
+                "#.# #.#",
+                "#.# #.#",
+                "#.###.#",
+                "#######",
+            ],
+        ),
+        (
+            "Scans that continue each other",
+            &[(0, 2, &[[0, 5]]), (2, 5, &[[0, 5]])],
+            [1, 1],
+            &[
+                "#####",
+                "#...#",
+                "#...#",
+                "#...#",
+                "#####",
+            ],
+        ),
+        (
+            "Scans with a gap",
+            &[(0, 3, &[[0, 5]]), (4, 7, &[[0, 5]])],
+            [1, 1],
+            &[
+                "#####",
+                "#...#",
+                "#####",
+                "     ",
+                "#####",
+                "#...#",
+                "#####",
+            ],
+        ),
+        (
+            "Scanlines that partly cover each other",
+            &[(0, 3, &[[0, 6], [7, 13]]), (3, 6, &[[3, 10], [11, 16]])],
+            [1, 1],
+            &[
+                "###### ######   ",
+                "#....# #....#   ",
+                "####.# #.####   ",
+                "   #.###.# #####",
+                "   #.....# #...#",
+                "   ####### #####",
+            ],
+        ),
+        (
+            "Scanlines that touch each other",
+            &[(0, 4, &[[0, 4], [4, 8]])],
+            [1, 1],
+            &[
+                "########",
+                "#......#",
+                "#......#",
+                "########",
+            ],
+        ),
+        (
+            "Scanlines that overlap each other",
+            &[(0, 4, &[[0, 6], [1, 3], [5, 8]])],
+            [1, 1],
+            &[
+                "########",
+                "#......#",
+                "#......#",
+                "########",
+            ],
+        ),
+        (
+            "Scanlines from right to left",
+            &[(0, 3, &[[8, 5], [3, 0]]), (3, 6, &[[8, 5], [3, 0]])],
+            [1, 1],
+            &[
+                "###  ###",
+                "#.#  #.#",
+                "#.#  #.#",
+                "#.#  #.#",
+                "#.#  #.#",
+                "###  ###",
+            ],
+        ),
+        (
+            "Scans from bottom to top",
+            &[(6, 4, &[[0, 5]]), (4, 2, &[[0, 5]]), (2, 0, &[[0, 5]])],
+            [1, 1],
+            &[
+                "#####",
+                "#...#",
+                "#...#",
+                "#...#",
+                "#...#",
+                "#####",
+            ],
+        ),
+        (
+            "Scans that cover nothing",
+            &[
+                (0, 3, &[[0, 5]]),
+                (2, 3, &[]),
+                (2, 4, &[[1, 1]]),
+                (3, 3, &[[1, 2]]),
+                (3, 6, &[[0, 5]]),
+            ],
+            [1, 1],
+            &[
+                "#####",
+                "#...#",
+                "#...#",
+                "#...#",
+                "#...#",
+                "#####",
+            ],
+        ),
+    ];
+
+    for (desc, scans, [height, width], expected) in cases {
+        let data = super::wmf(2, &[
+            create_brush(0, 0),
+            create_region(scans),
+            record(RecordType::META_FRAMEREGION, &[1, 0, height, width]),
+        ]);
+        let svg = wmf_core::converter::convert_to_svg(data.as_slice())
+            .expect("conversion failed");
+        let svg = String::from_utf8(svg).expect("SVG is not UTF-8");
+        let region = rectangles(&svg, "region");
+        let frame = rectangles(&svg, "frame");
+
+        for (y, line) in (0..).zip(expected) {
+            let covered = |rectangles: &[[i32; 4]], x: i32| {
+                rectangles.iter().any(|[left, top, right, bottom]| {
+                    (left..right).contains(&&x) && (top..bottom).contains(&&y)
+                })
+            };
+            let actual: String = (0..)
+                .take(line.len())
+                .map(|x| match (covered(&region, x), covered(&frame, x)) {
+                    (true, true) => '#',
+                    (true, false) => '.',
+                    (false, _) => ' ',
+                })
+                .collect();
+
+            assert_eq!(actual, *line, "{desc}: line {y}: {svg}");
+        }
     }
 }
 

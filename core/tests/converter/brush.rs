@@ -105,7 +105,7 @@ fn pattern_is_defined_once_per_brush() {
             case.desc,
         );
         assert_eq!(
-            svg.matches("=\"url(#").count(),
+            svg.matches("fill=\"url(#").count(),
             REPETITIONS,
             "case {i}: {}: number of elements that use the pattern",
             case.desc,
