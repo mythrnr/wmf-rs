@@ -34,6 +34,10 @@ impl Brush {
         /// The size of the ColorRef field, which SHOULD be ignored if the
         /// brush has no color.
         const COLOR_REF_SIZE: usize = size_of::<crate::parser::ColorRef>();
+        /// The size of the high-order word of the ColorRef field. If the brush
+        /// has a DIB, only the low-order word has a meaning: the ColorUsage.
+        const HIGH_ORDER_WORD_SIZE: usize =
+            COLOR_REF_SIZE - size_of::<crate::parser::ColorUsage>();
 
         let mut consumed_bytes: usize = 0;
         let style = read_with(
@@ -50,6 +54,8 @@ impl Brush {
                     &mut consumed_bytes,
                     crate::parser::ColorUsage::parse,
                 )?;
+                discard_bytes(buf, &mut consumed_bytes, HIGH_ORDER_WORD_SIZE)?;
+
                 let brush_hatch = read_with(buf, &mut consumed_bytes, |b| {
                     DeviceIndependentBitmap::parse_with_color_usage(
                         b,
@@ -155,9 +161,109 @@ mod tests {
     }
 
     #[test]
-    fn parse_truncated() {
-        let data = 0x0000_u16.to_le_bytes(); // BS_SOLID with no color
+    fn parse_dib_pattern_brush() {
+        for (field, expected) in [
+            (0x0000_0000_u32, crate::parser::ColorUsage::DIB_RGB_COLORS),
+            (0x0000_0001, crate::parser::ColorUsage::DIB_PAL_COLORS),
+            (0x0000_0002, crate::parser::ColorUsage::DIB_PAL_INDICES),
+            // The high-order word has no meaning.
+            (0x0001_0000, crate::parser::ColorUsage::DIB_RGB_COLORS),
+            (0xFFFF_0001, crate::parser::ColorUsage::DIB_PAL_COLORS),
+        ] {
+            let mut data = Vec::new();
+            // BS_DIBPATTERNPT
+            data.extend_from_slice(&0x0006_u16.to_le_bytes());
+            data.extend_from_slice(&field.to_le_bytes());
+            // BitmapCoreHeader of 1 x 1 pixels with 24 bits
+            for value in [12_u16, 0, 1, 1, 1, 24] {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+            data.extend_from_slice(&[0x10, 0x20, 0x30, 0x00]);
+            let mut reader = &data[..];
+            let (b, consumed) = Brush::parse(&mut reader).unwrap();
+            let Brush::DIBPatternPT { color_usage, brush_hatch } = b else {
+                panic!("{field:#010X}: expected DIBPatternPT, got {b:?}");
+            };
+            assert_eq!(color_usage, expected, "{field:#010X}");
+            assert_eq!(
+                brush_hatch.bitmap_buffer.a_data,
+                [0x10, 0x20, 0x30, 0x00],
+                "{field:#010X}",
+            );
+            assert_eq!(consumed, 22, "{field:#010X}");
+        }
+    }
+
+    #[test]
+    fn parse_dib_pattern_brush_with_color_table() {
+        // The 2 entries of the table have 3 bytes for DIB_RGB_COLORS and 2
+        // bytes for DIB_PAL_COLORS. DIB_PAL_INDICES has no table.
+        for (color_usage, expected, expected_size) in [
+            (0x0000_u32, [6, 7, 8, 9], 28),
+            (0x0001, [4, 5, 6, 7], 26),
+            (0x0002, [0, 1, 2, 3], 22),
+        ] {
+            let mut data = Vec::new();
+            // BS_DIBPATTERNPT
+            data.extend_from_slice(&0x0006_u16.to_le_bytes());
+            data.extend_from_slice(&color_usage.to_le_bytes());
+            // BitmapCoreHeader of 1 x 1 pixels with 1 bit
+            for value in [12_u16, 0, 1, 1, 1, 1] {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+            data.extend(0..10_u8);
+            let mut reader = &data[..];
+            let (b, consumed) = Brush::parse(&mut reader).unwrap();
+            let Brush::DIBPatternPT { brush_hatch, .. } = b else {
+                panic!("{color_usage}: expected DIBPatternPT, got {b:?}");
+            };
+            assert_eq!(
+                brush_hatch.bitmap_buffer.a_data, expected,
+                "{color_usage}",
+            );
+            assert_eq!(consumed, expected_size, "{color_usage}");
+        }
+    }
+
+    #[test]
+    fn parse_pattern_brush() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&0x0003_u16.to_le_bytes()); // BS_PATTERN
+        data.extend_from_slice(&[0xFF; 4]); // ignored ColorRef
+        // Bitmap16 of 1 x 1 pixels with 24 bits: Type, Width, Height,
+        // WidthBytes, Planes and BitsPixel
+        for value in [0_u16, 1, 1, 4, 0x1801] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.extend_from_slice(&[0x10, 0x20, 0x30, 0x00]);
         let mut reader = &data[..];
-        assert!(Brush::parse(&mut reader).is_err());
+        let (b, consumed) = Brush::parse(&mut reader).unwrap();
+        let Brush::Pattern { brush_hatch } = b else {
+            panic!("expected Pattern, got {b:?}");
+        };
+        assert_eq!((brush_hatch.width, brush_hatch.height), (1, 1));
+        assert_eq!(brush_hatch.bits, [0x10, 0x20, 0x30, 0x00]);
+        assert_eq!(consumed, 20);
+    }
+
+    #[test]
+    fn parse_rejects_invalid_data() {
+        for (desc, data) in [
+            ("BS_SOLID without a color", &[0x00, 0x00][..]),
+            ("BS_DIBPATTERNPT with an undefined ColorUsage", &[
+                0x06, 0x00, 0x03, 0x00, 0x00, 0x00, 12, 0, 0, 0, 1, 0, 1, 0, 1,
+                0, 24, 0, 0x10, 0x20, 0x30, 0x00,
+            ]),
+            ("BS_DIBPATTERNPT without the high-order word of ColorRef", &[
+                0x06, 0x00, 0x00, 0x00,
+            ]),
+            ("BS_DIBPATTERNPT with a DIB that is cut off", &[
+                0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 12, 0, 0, 0, 1, 0, 1, 0, 1,
+                0, 24, 0, 0x10, 0x20, 0x30,
+            ]),
+        ] {
+            let mut reader = data;
+            assert!(Brush::parse(&mut reader).is_err(), "{desc}");
+        }
     }
 }
